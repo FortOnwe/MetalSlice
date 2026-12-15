@@ -1,2190 +1,623 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MetalSlice — Systems Performance & Microarchitecture Benchmark Suite</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-  <script id="lumi-katex-init">
-  (function(){
-    var obs=null;
-    function run(){
-      if (typeof renderMathInElement !== 'function') return;
-      if (obs) obs.disconnect();
-      var SKIP={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,PRE:1,CODE:1,OPTION:1,CANVAS:1};
-      function skip(n){var p=n.parentNode;while(p){if(p.nodeName&&SKIP[p.nodeName.toUpperCase()])return true;if(p.nodeType===1&&p.namespaceURI==='http://www.w3.org/2000/svg')return true;p=p.parentNode;}return false;}
-      var re=/(^|[^\\{$])\$(?![\s\d$])([^$\n]*(?:\\[a-zA-Z]+|[=+^_*\/]|[A-Za-z]\([^)$]*\))[^$\n]*?|[A-Za-z]{1,3})\$(?!\$)/g;
-      try{
-        var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null);
-        var nodes=[],c;while(c=w.nextNode()){nodes.push(c);}
-        nodes.forEach(function(n){if(!n.nodeValue||n.nodeValue.indexOf('$')<0)return;if(skip(n))return;var o=n.nodeValue.replace(re,function(m,pre,inner){return (typeof pre === 'number' ? Math.round(pre * 100) / 100 : pre) + '\\('+inner+'\\)';});if(o!==n.nodeValue)n.nodeValue=o;});
-      }catch(e){}
-      try{
-        renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code','option','canvas'],throwOnError:false,output:'htmlAndMathml'});
-      }catch(e){}
-      if (obs && document.body) obs.observe(document.body,{childList:true,subtree:true,characterData:true});
-    }
-    if (typeof MutationObserver !== 'undefined') {
-      obs = new MutationObserver(function(){ run(); });
-    }
-    if(document.readyState==='complete')run();else window.addEventListener('load',run);
-  })();
-  </script>
-
-  <script id="lumi-canvas-guard">
-  (function() {
-    if (window.__lumiCanvasGuard) return;
-    window.__lumiCanvasGuard = true;
-    var MAX_PX = 4096, MIN_FONT_PX = 12;
-    try {
-      var CP = HTMLCanvasElement.prototype;
-      var BOX = {width: 'clientWidth', height: 'clientHeight'}, D = {};
-      Object.keys(BOX).forEach(function(p) {
-        D[p] = Object.getOwnPropertyDescriptor(CP, p);
-      });
-      var tracking = function(el, p) {
-        var box = el[BOX[p]];
-        return !el.style[p] && box > 0 && box === D[p].get.call(el) &&
-            box === el['__lumiLast' + p];
-      };
-      var MAX = {width: 'maxWidth', height: 'maxHeight'};
-      var PAD = {width: ['paddingLeft', 'paddingRight'],
-                 height: ['paddingTop', 'paddingBottom']};
-      var avail = function(el, p) {
-        var pe = el.parentElement;
-        if (!pe) return 0;
-        var cs = getComputedStyle(pe);
-        return pe[BOX[p]] - parseFloat(cs[PAD[p][0]]) -
-            parseFloat(cs[PAD[p][1]]);
-      };
-      Object.keys(BOX).forEach(function(p) {
-        var d = D[p];
-        if (!d || !d.set || !d.get) return;
-        Object.defineProperty(CP, p, {
-          configurable: true, enumerable: d.enumerable, get: d.get,
-          set: function(v) {
-            var n = +v, box = this[BOX[p]];
-            if (n > MAX_PX) n = MAX_PX;
-            if (n > box && tracking(this, p)) {
-              var el = this, pins = {};
-              Object.keys(BOX).forEach(function(q) {
-                if (tracking(el, q)) pins[q] = avail(el, q) ||
-                    el['__lumiBox' + q];
-              });
-              Object.keys(pins).forEach(function(q) {
-                el.style[q] = '100%';
-                el.style[MAX[q]] = pins[q] + 'px';
-              });
-              n = box;
-            }
-            this['__lumiBox' + p] = box;
-            this['__lumiLast' + p] = n;
-            d.set.call(this, isNaN(n) ? v : n);
-          }
-        });
-      });
-    } catch (e) {}
-    try {
-      var XP = CanvasRenderingContext2D.prototype;
-      var px = /(\d*\.?\d+)px/;
-      var floorFont = function(ctx) {
-        var f = ctx.font, m = px.exec(f);
-        if (m && +m[1] >= 4 && +m[1] < MIN_FONT_PX) ctx.font = f.replace(px, MIN_FONT_PX + 'px');
-      };
-      ['fillText', 'strokeText', 'measureText'].forEach(function(k) {
-        var o = XP[k];
-        if (typeof o !== 'function') return;
-        XP[k] = function() { floorFont(this); return o.apply(this, arguments); };
-      });
-    } catch (e) {}
-  })();
-  </script>
-
-  <style id="lumi-runtime">
-/* luminous.css */
-/*
- * Luminous runtime stylesheet — injected once into every generated widget's
- * <head> by the C++ widget agent (id="lumi-runtime"). Single Source of Truth
- * for ALL design tokens and pre-baked .lumi-* component classes. The SI prompts
- * (design.md / html_generation.jinja2 / chart.jinja2) must NOT re-declare these
- * tokens or component CSS; they only reference them.
- *
- * Sections:
- *   1. Web fonts (Google Sans Flex + Google Sans Code)
- *   2. Light token :root (from previewer tokens.css, verbatim)
- *   3. Dark token overrides — REMAPPED to :root so canvas/D3 readers of
- *      getComputedStyle(document.documentElement) resolve dark values (D3).
- *   4. Short diagram/chart aliases (bridge legacy --surface / --chart-N names).
- *   5. In-scope pre-baked .lumi-* component classes.
- */
-
-/* ============================================================
- * 1. WEB FONTS  (Google Sans Flex + Google Sans Code only)
- *    Material Symbols Outlined is intentionally NOT loaded: no in-scope
- *    .lumi-* control has a functional CSS glyph dependency on it, and the
- *    icon ban forbids decorative icons (Decision D2).
- * ============================================================ */
-@import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ital,wght@0,300..700;1,300..700&family=Google+Sans+Code:ital,wght,MONO@0,300..700,0..1;1,300..700,0..1&display=swap');
-
-/* ============================================================
- * 2. LIGHT TOKENS (:root)
- * ============================================================ */
-:root {
-  --body-bg: transparent;
-  --ff-sans: 'Google Sans Flex', 'Google Sans Text', 'Google Sans', sans-serif;
-  --ff-mono: 'Google Sans Code', 'Google Sans Mono', monospace;
-
-  --lumi-sys-spacing--xxs: 2px;
-  --lumi-sys-spacing--xs: 4px;
-  --lumi-sys-spacing--s: 8px;
-  --lumi-sys-spacing--m: 12px;
-  --lumi-sys-spacing--l: 16px;
-  --lumi-sys-spacing--xl: 20px;
-  --lumi-sys-spacing--xxl: 24px;
-  --lumi-sys-spacing--3xl: 28px;
-  --lumi-sys-spacing--4xl: 36px;
-
-  --lumi-sys-shape--none: 0px;
-  --lumi-sys-shape--extra-small: 4px;
-  --lumi-sys-shape--small: 8px;
-  --lumi-sys-shape--medium: 12px;
-  --lumi-sys-shape--large: 16px;
-  --lumi-sys-shape--large-increased: 20px;
-  --lumi-sys-shape--large-max: 24px;
-  --lumi-sys-shape--xl: 28px;
-  --lumi-sys-shape--xl-increased: 32px;
-  --lumi-sys-shape--xl-max: 40px;
-  --lumi-sys-shape--xxl: 48px;
-  --lumi-sys-shape--xxl-increased: 56px;
-  --lumi-sys-shape--full: 999px;
-
-  --lumi-sys-elevation--level1: 0 0 20px 0 rgba(0, 0, 0, 0.04);
-  --lumi-sys-elevation--level2: 0 0 20px 0 rgba(0, 0, 0, 0.11);
-
-  --lumi-sys-color--surface: #fdfcfc;
-  --lumi-sys-color--surface-dim: #f2f0f0;
-  --lumi-sys-color--surface-bright: #ffffff;
-  --lumi-sys-color--surface-background: #fdfcfc;
-  --lumi-sys-color--surface-accent: #9dd2ff;
-  --lumi-sys-color--surface-container: #f2f0f0;
-  --lumi-sys-color--surface-container-high: #e6e6e6;
-  --lumi-sys-color--surface-translucent: rgba(255, 255, 255, 0.88);
-  --lumi-sys-color--on-surface: #000000;
-  --lumi-sys-color--on-surface-default: #000000;
-  --lumi-sys-color--on-surface-variant: rgba(0, 0, 0, 0.55);
-  --lumi-sys-color--on-surface-de-emphasis: rgba(0, 0, 0, 0.55);
-  --lumi-sys-color--on-surface-low: rgba(0, 0, 0, 0.08);
-  --lumi-sys-color--positive: #008052;
-  --lumi-sys-color--positive-container: #daf9d4;
-  --lumi-sys-color--on-positive-container: #009954;
-  --lumi-sys-color--error: #de2d29;
-  --lumi-sys-color--error-container: #ffdeec;
-  --lumi-sys-color--on-error-container: #de2d29;
-  --lumi-sys-color--accent: #9dd2ff;
-  --lumi-sys-color--accent-container: #dcf1ff;
-  --lumi-sys-color--accent-fixed: #3186ff;
-  --lumi-sys-color--primary: #3186ff;
-  --lumi-sys-color--on-primary: #ffffff;
-  --lumi-sys-color--black: #000000;
-  --lumi-sys-color--white: #ffffff;
-  --lumi-sys-color--outline: #727676;
-  --lumi-sys-color--stroke-default: #e3e3e3;
-
-  --lumi-sys-opacity-state--hover: 0.08;
-  --lumi-sys-opacity-state--focus: 0.08;
-  --lumi-sys-opacity-state--pressed: 0.12;
-  --lumi-sys-opacity-state--disabled: 0.12;
-  --lumi-sys-opacity-state--disabled-label: 0.38;
-
-  --lumi-sys-color--code-background: #000000;
-  --lumi-sys-color--code-primary-text: #ffffff;
-  --lumi-sys-color--code-blue-text: #4fa0ff;
-  --lumi-sys-color--code-green-text: #60d673;
-  --lumi-sys-color--code-grey-text: #808080;
-  --lumi-sys-color--code-pink-text: #ff96da;
-  --lumi-sys-color--code-purple-text: #969dff;
-  --lumi-sys-color--code-red-text: #ff5a59;
-  --lumi-sys-color--code-yellow-text: #ffdb0f;
-
-  --lumi-sys-color--chart-series-1: #2575fc;
-  --lumi-sys-color--chart-series-2: #5b6e9e;
-  --lumi-sys-color--chart-series-3: #228a49;
-  --lumi-sys-color--chart-series-4: #62991b;
-  --lumi-sys-color--chart-series-5: #1e564d;
-  --lumi-sys-color--chart-series-6: #526a45;
-  --lumi-sys-color--chart-series-7: #2780c4;
-  --lumi-sys-color--chart-series-8: #997112;
-  --lumi-sys-color--chart-series-9: #705ec2;
-  --lumi-sys-color--chart-series-10: #c84288;
-}
-
-/* ============================================================
- * 3. DARK TOKENS  (REMAPPED to :root — Decision D3)
- *    Canvas / Chart.js / D3 read getComputedStyle(document.documentElement);
- *    the theme-sync listener sets data-theme="dark" on <html>, so dark values
- *    MUST live on :root (not scoped to body) to prevent black-chart regressions.
- * ============================================================ */
-:root[data-theme="dark"],
-body.dark-mode,
-:root[data-theme="dark"] body {
-  --body-bg: #0f0f0f;
-  --lumi-sys-elevation--level1: 0 0 20px 0 rgba(0, 0, 0, 0.28);
-  --lumi-sys-elevation--level2: 0 0 20px 0 rgba(0, 0, 0, 0.40);
-
-  --lumi-sys-color--surface: #0f0f0f;
-  --lumi-sys-color--surface-dim: #141414;
-  --lumi-sys-color--surface-bright: #1c1c1c;
-  --lumi-sys-color--surface-background: #0f0f0f;
-  --lumi-sys-color--surface-accent: #14204f;
-  --lumi-sys-color--surface-container: #141414;
-  --lumi-sys-color--surface-container-high: #1c1c1c;
-  --lumi-sys-color--surface-translucent: rgba(24, 24, 27, 0.88);
-  --lumi-sys-color--on-surface: #e0e0e0;
-  --lumi-sys-color--on-surface-default: #e0e0e0;
-  --lumi-sys-color--on-surface-variant: rgba(255, 255, 255, 0.55);
-  --lumi-sys-color--on-surface-de-emphasis: rgba(255, 255, 255, 0.55);
-  --lumi-sys-color--on-surface-low: rgba(255, 255, 255, 0.12);
-  --lumi-sys-color--positive: #0ebc5f;
-  --lumi-sys-color--positive-container: #002220;
-  --lumi-sys-color--on-positive-container: #0ebc5f;
-  --lumi-sys-color--error: #ff4c45;
-  --lumi-sys-color--error-container: #3c0202;
-  --lumi-sys-color--on-error-container: #ff4c45;
-  --lumi-sys-color--accent: #1f3b9b;
-  --lumi-sys-color--accent-container: #192967;
-  --lumi-sys-color--accent-fixed: #3186ff;
-  --lumi-sys-color--primary: #9dd2ff;
-  --lumi-sys-color--on-primary: #192967;
-  --lumi-sys-color--black: #000000;
-  --lumi-sys-color--white: #ffffff;
-  --lumi-sys-color--outline: #9a9b9c;
-  --lumi-sys-color--stroke-default: #2d2f38;
-
-  --lumi-sys-color--code-background: #141414;
-  --lumi-sys-color--code-primary-text: #ffffff;
-  --lumi-sys-color--code-blue-text: #4fa0ff;
-  --lumi-sys-color--code-green-text: #60d673;
-  --lumi-sys-color--code-grey-text: #808080;
-  --lumi-sys-color--code-pink-text: #ff96da;
-  --lumi-sys-color--code-purple-text: #969dff;
-  --lumi-sys-color--code-red-text: #ff5a59;
-  --lumi-sys-color--code-yellow-text: #ffdb0f;
-
-  --lumi-sys-color--chart-series-1: #9dd2ff;
-  --lumi-sys-color--chart-series-2: #96a7d6;
-  --lumi-sys-color--chart-series-3: #50e389;
-  --lumi-sys-color--chart-series-4: #c8f585;
-  --lumi-sys-color--chart-series-5: #f5f2e6;
-  --lumi-sys-color--chart-series-6: #dcd8c0;
-  --lumi-sys-color--chart-series-7: #82c7ff;
-  --lumi-sys-color--chart-series-8: #f5d77f;
-  --lumi-sys-color--chart-series-9: #d9ceff;
-  --lumi-sys-color--chart-series-10: #ffa6d7;
-}
-
-/* ============================================================
- * 3b. OS-LEVEL DARK FALLBACK  (prefers-color-scheme)
- *     A prior refactor introduced this stylesheet and moved the dark tokens onto
- *     :root[data-theme="dark"], but dropped the @media (prefers-color-scheme:
- *     dark) trigger that widgets previously carried in their own <style>.
- *     Inline widgets whose host sends no set-theme / data-theme message therefore
- *     stayed on the light --surface (#fdfcfc), rendering white in dark mode.
- *     Re-apply the dark values on OS dark; an explicit host data-theme="light"
- *     still opts back to light. Keep in sync with the :root[data-theme="dark"]
- *     block above.
- * ============================================================ */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --body-bg: #0f0f0f;
-    --lumi-sys-elevation--level1: 0 0 20px 0 rgba(0, 0, 0, 0.28);
-    --lumi-sys-elevation--level2: 0 0 20px 0 rgba(0, 0, 0, 0.40);
-
-    --lumi-sys-color--surface: #0f0f0f;
-    --lumi-sys-color--surface-dim: #141414;
-    --lumi-sys-color--surface-bright: #1c1c1c;
-    --lumi-sys-color--surface-background: #0f0f0f;
-    --lumi-sys-color--surface-accent: #14204f;
-    --lumi-sys-color--surface-container: #141414;
-    --lumi-sys-color--surface-container-high: #1c1c1c;
-    --lumi-sys-color--surface-translucent: rgba(24, 24, 27, 0.88);
-    --lumi-sys-color--on-surface: #e0e0e0;
-    --lumi-sys-color--on-surface-default: #e0e0e0;
-    --lumi-sys-color--on-surface-variant: rgba(255, 255, 255, 0.55);
-    --lumi-sys-color--on-surface-de-emphasis: rgba(255, 255, 255, 0.55);
-    --lumi-sys-color--on-surface-low: rgba(255, 255, 255, 0.12);
-    --lumi-sys-color--positive: #0ebc5f;
-    --lumi-sys-color--positive-container: #002220;
-    --lumi-sys-color--on-positive-container: #0ebc5f;
-    --lumi-sys-color--error: #ff4c45;
-    --lumi-sys-color--error-container: #3c0202;
-    --lumi-sys-color--on-error-container: #ff4c45;
-    --lumi-sys-color--accent: #1f3b9b;
-    --lumi-sys-color--accent-container: #192967;
-    --lumi-sys-color--accent-fixed: #3186ff;
-    --lumi-sys-color--primary: #9dd2ff;
-    --lumi-sys-color--on-primary: #192967;
-    --lumi-sys-color--black: #000000;
-    --lumi-sys-color--white: #ffffff;
-    --lumi-sys-color--outline: #9a9b9c;
-    --lumi-sys-color--stroke-default: #2d2f38;
-
-    --lumi-sys-color--code-background: #141414;
-    --lumi-sys-color--code-primary-text: #ffffff;
-    --lumi-sys-color--code-blue-text: #4fa0ff;
-    --lumi-sys-color--code-green-text: #60d673;
-    --lumi-sys-color--code-grey-text: #808080;
-    --lumi-sys-color--code-pink-text: #ff96da;
-    --lumi-sys-color--code-purple-text: #969dff;
-    --lumi-sys-color--code-red-text: #ff5a59;
-    --lumi-sys-color--code-yellow-text: #ffdb0f;
-
-    --lumi-sys-color--chart-series-1: #9dd2ff;
-    --lumi-sys-color--chart-series-2: #96a7d6;
-    --lumi-sys-color--chart-series-3: #50e389;
-    --lumi-sys-color--chart-series-4: #c8f585;
-    --lumi-sys-color--chart-series-5: #f5f2e6;
-    --lumi-sys-color--chart-series-6: #dcd8c0;
-    --lumi-sys-color--chart-series-7: #82c7ff;
-    --lumi-sys-color--chart-series-8: #f5d77f;
-    --lumi-sys-color--chart-series-9: #d9ceff;
-    --lumi-sys-color--chart-series-10: #ffa6d7;
-  }
-}
-
-/* ============================================================
- * 4. SHORT DIAGRAM / CHART ALIASES
- *    Legacy diagram.md and chart.jinja2 reference short names such as
- *    --surface, --on-surface, --chart-1..10, --primary, --r-full. These MUST
- *    resolve to the canonical --lumi-sys-color--* tokens (which flip in dark
- *    mode) — otherwise every diagram var() falls back to black (historical
- *    mass-regression bug #4). Light-hex fallbacks are a last resort only.
- * ============================================================ */
-:root {
-  /* surfaces */
-  --surface: var(--lumi-sys-color--surface, #fdfcfc);
-  --surface-dim: var(--lumi-sys-color--surface-dim, #f2f0f0);
-  --surface-bright: var(--lumi-sys-color--surface-bright, #ffffff);
-  --surface-container: var(--lumi-sys-color--surface-container, #f2f0f0);
-  --surface-container-high: var(--lumi-sys-color--surface-container-high, #e6e6e6);
-  --surface-container-lowest: var(--lumi-sys-color--surface, #ffffff);
-  --surface-accent: var(--lumi-sys-color--surface-accent, #9dd2ff);
-  --surface-translucent: var(--lumi-sys-color--surface-translucent, rgba(255, 255, 255, 0.88));
-  --surface-glass: var(--lumi-sys-color--surface-translucent, rgba(255, 255, 255, 0.88));
-  /* foreground */
-  --on-surface: var(--lumi-sys-color--on-surface, #000000);
-  --on-surface-variant: var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55));
-  --on-surface-low: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08));
-  /* accents / brand */
-  --primary: var(--lumi-sys-color--primary, #3186ff);
-  --primary-container: var(--lumi-sys-color--accent-container, #dcf1ff);
-  --accent: var(--lumi-sys-color--accent, #9dd2ff);
-  --accent-container: var(--lumi-sys-color--accent-container, #dcf1ff);
-  --accent-fixed: var(--lumi-sys-color--accent-fixed, #3186ff);
-  /* status */
-  --positive: var(--lumi-sys-color--positive, #008052);
-  --positive-container: var(--lumi-sys-color--positive-container, #daf9d4);
-  --error: var(--lumi-sys-color--error, #de2d29);
-  --error-container: var(--lumi-sys-color--error-container, #ffdeec);
-  /* structure */
-  --outline: var(--lumi-sys-color--outline, #727676);
-  --stroke-default: var(--lumi-sys-color--stroke-default, #e3e3e3);
-  /* chart series 1..10 */
-  --chart-1: var(--lumi-sys-color--chart-series-1, #2575fc);
-  --chart-2: var(--lumi-sys-color--chart-series-2, #5b6e9e);
-  --chart-3: var(--lumi-sys-color--chart-series-3, #228a49);
-  --chart-4: var(--lumi-sys-color--chart-series-4, #62991b);
-  --chart-5: var(--lumi-sys-color--chart-series-5, #1e564d);
-  --chart-6: var(--lumi-sys-color--chart-series-6, #526a45);
-  --chart-7: var(--lumi-sys-color--chart-series-7, #2780c4);
-  --chart-8: var(--lumi-sys-color--chart-series-8, #997112);
-  --chart-9: var(--lumi-sys-color--chart-series-9, #705ec2);
-  --chart-10: var(--lumi-sys-color--chart-series-10, #c84288);
-  /* code palette */
-  --code-background: var(--lumi-sys-color--code-background, #000000);
-  --code-primary-text: var(--lumi-sys-color--code-primary-text, #ffffff);
-  /* spacing shorthands */
-  --spacing-xs: var(--lumi-sys-spacing--xs, 4px);
-  --spacing-s: var(--lumi-sys-spacing--s, 8px);
-  --spacing-m: var(--lumi-sys-spacing--m, 12px);
-  --spacing-l: var(--lumi-sys-spacing--l, 16px);
-  --spacing-xl: var(--lumi-sys-spacing--xl, 20px);
-  /* radius shorthands */
-  --r-s: var(--lumi-sys-shape--small, 8px);
-  --r-m: var(--lumi-sys-shape--medium, 12px);
-  --r-l: var(--lumi-sys-shape--large, 16px);
-  --r-full: var(--lumi-sys-shape--full, 999px);
-}
-
-/* ============================================================
- * 5. IN-SCOPE PRE-BAKED COMPONENT CLASSES
- *    Interactive controls + simple display components only (Decision D5).
- *    Complex components (timeline, sequence, stepper, pros-cons, hero, HUD,
- *    hotspot, media grid) are intentionally excluded.
- * ============================================================ */
-
-/* Global font rendering quality + themed surface backdrop.
- * background/color MUST be set here (SSoT) so the widget backdrop follows the
- * light/dark surface token deterministically. Without this, a widget whose
- * model-generated markup forgets `background: var(--surface)` on its root
- * container falls back to the browser-default white body, producing a broken
- * dark mode (light header/chart area behind a dark card). Regression source:
- * batch1 PB-A02 dark. */
-html, body {
-  background: var(--body-bg, transparent) !important;
-  color: var(--on-surface) !important;
-  /* Auto-resizing iframe: content grows the frame, never scrolls the document.
-   * Model widgets already emit this; declared here as the SSoT default. */
-  overflow-y: hidden;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  font-optical-sizing: auto;
-  text-rendering: optimizeLegibility;
-}
-
-.widget-container {
-  width: 100% !important;
-  max-width: 100% !important;
-  padding-inline: 0 !important;
-  box-sizing: border-box;
-}
-
-/* ============================================================
- * SCROLLBAR DISCIPLINE (single source of truth)
- *   Long lists/cards flow and let the iframe auto-resize (see the C++
- *   NeutralizeInnerScroll pass, which removes accidental tiny scroll boxes).
- *   For LEGITIMATE overflow that remains (wide tables, code, pan-containers,
- *   large >=240px viewports) render a slim, theme-aware scrollbar.
- *   One token carries the correct light/dark contrast (the auto-flipped
- *   stroke token is too dark on #0f0f0f), referenced once = SSoT.
- * ============================================================ */
-:root { --lumi-scrollbar-thumb: rgba(0, 0, 0, 0.20); }
-:root[data-theme="dark"], body.dark-mode { --lumi-scrollbar-thumb: rgba(255, 255, 255, 0.20); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --lumi-scrollbar-thumb: rgba(255, 255, 255, 0.20); }
-}
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--lumi-scrollbar-thumb) transparent;
-}
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background-color: var(--lumi-scrollbar-thumb);
-  border-radius: var(--lumi-sys-shape--full, 999px);
-}
-
-/* --- Buttons --- */
-/* Universal button fallback (element specificity 0,0,1) — beats `* { padding: 0 }`
-   author resets (0,0,0) while still yielding to any author class selector (0,1,0). */
-button {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--lumi-sys-spacing--xs, 6px);
-  min-height: 36px;
-  padding: 6px 16px;
-  font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--on-surface, #000000);
-  background-color: var(--surface-bright, #ffffff);
-  border: 1px solid var(--stroke-default, #e3e3e3);
-  border-radius: var(--lumi-sys-shape--full, 999px);
-  cursor: pointer;
-  user-select: none;
-  box-sizing: border-box;
-  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
-}
-button:hover {
-  background-color: var(--surface-container-high, #e6e6e6);
-}
-button.active, button.is-active, button.selected, button.is-selected, button[aria-pressed="true"], button[aria-selected="true"] {
-  background-color: var(--accent-container, #dcf1ff);
-  color: var(--accent-fixed, #3186ff);
-  border-color: transparent;
-}
-
-.lumi-btn, [class^="lumi-btn-"], [class*=" lumi-btn-"] { display: inline-flex; align-items: center; justify-content: center; gap: var(--lumi-sys-spacing--s, 8px); min-height: 40px; padding: 0px 20px; font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 14px; font-weight: 500; line-height: 20px; border-radius: var(--lumi-sys-shape--full, 999px); border: 1px solid var(--lumi-sys-color--stroke-default, #e3e3e3); cursor: pointer; user-select: none; transition: background-color 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.1s; text-decoration: none; box-sizing: border-box; white-space: nowrap; }
-.lumi-btn:active, .lumi-btn.is-pressed, [class^="lumi-btn-"]:active, [class*=" lumi-btn-"]:active { transform: scale(0.98); }
-.lumi-btn--tonal, .lumi-btn-tonal, .lumi-btn--secondary, .lumi-btn-secondary, [class^="lumi-btn-"], [class*=" lumi-btn-"] { background-color: var(--lumi-sys-color--surface-bright, #ffffff); color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-btn--tonal:hover, .lumi-btn-tonal:hover, .lumi-btn--secondary:hover, .lumi-btn-secondary:hover, [class^="lumi-btn-"]:hover, [class*=" lumi-btn-"]:hover { background-color: var(--lumi-sys-color--surface-container-high, #e6e6e6); }
-.lumi-btn--accent, .lumi-btn-accent, .lumi-btn--primary, .lumi-btn-primary { background-color: var(--lumi-sys-color--accent, #9dd2ff); color: var(--lumi-sys-color--on-surface-default, #000000); border-color: transparent; }
-.lumi-btn--accent:hover, .lumi-btn-accent:hover, .lumi-btn--primary:hover, .lumi-btn-primary:hover { background-color: var(--lumi-sys-color--accent-container, #dcf1ff); }
-.lumi-btn--bright, .lumi-btn-bright { background-color: var(--lumi-sys-color--surface-bright, #ffffff); color: var(--lumi-sys-color--on-surface-default, #000000); border-color: var(--lumi-sys-color--stroke-default, #e3e3e3); box-shadow: none; }
-.lumi-btn--bright:hover, .lumi-btn-bright:hover { background-color: var(--lumi-sys-color--surface-container-high, #e6e6e6); }
-.lumi-btn--ghost, .lumi-btn-ghost, .lumi-btn--on-surface { background-color: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.04)); color: var(--lumi-sys-color--on-surface-default, #000000); border-color: transparent; }
-.lumi-btn--ghost:hover, .lumi-btn-ghost:hover, .lumi-btn--on-surface:hover { background-color: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-btn--translucent { background-color: rgba(255, 255, 255, 0.25); backdrop-filter: blur(12px); color: var(--lumi-sys-color--on-surface-default, #000000); border-color: rgba(255, 255, 255, 0.3); }
-.lumi-btn--translucent:hover { background-color: rgba(255, 255, 255, 0.35); }
-.lumi-btn--small, .lumi-btn-small { min-height: 36px; padding: 0px 16px; font-size: 13px; line-height: 18px; gap: var(--lumi-sys-spacing--xs, 4px); }
-.lumi-btn--xsmall, .lumi-btn-xsmall { min-height: 24px; padding: 0px 10px; font-size: 11px; line-height: 16px; gap: 4px; }
-.lumi-btn:disabled, .lumi-btn.is-disabled, [class^="lumi-btn-"]:disabled, [class*=" lumi-btn-"]:disabled { opacity: var(--lumi-sys-opacity-state--disabled, 0.38); cursor: not-allowed; pointer-events: none; }
-.lumi-btn.is-selected, .lumi-btn.selected, .lumi-btn.is-active, .lumi-btn.active, .lumi-btn[aria-pressed="true"], .lumi-btn[aria-selected="true"] { background-color: var(--lumi-sys-color--accent-container, #dcf1ff); color: var(--lumi-sys-color--on-surface-default, #000000); border-color: transparent; }
-.lumi-btn.is-selected:hover, .lumi-btn.selected:hover, .lumi-btn.is-active:hover, .lumi-btn.active:hover, .lumi-btn[aria-pressed="true"]:hover, .lumi-btn[aria-selected="true"]:hover { background-color: var(--lumi-sys-color--accent, #9dd2ff); }
-
-/* --- Switch --- */
-.lumi-switch { display: inline-flex; align-items: center; gap: var(--lumi-sys-spacing--s, 8px); cursor: pointer; font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 15px; color: var(--lumi-sys-color--on-surface-default, #000000); user-select: none; }
-.lumi-switch input[type="checkbox"] { position: absolute; opacity: 0; width: 0px; height: 0px; pointer-events: none; }
-.lumi-switch__track { position: relative; display: inline-flex; align-items: center; width: 52px; height: 32px; background-color: var(--lumi-sys-color--surface-dim, #f2f0f0); border: 2px solid var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)); border-radius: var(--lumi-sys-shape--full, 999px); transition: background-color 0.2s, border-color 0.2s; flex-shrink: 0; box-sizing: border-box; }
-.lumi-switch__thumb, .lumi-switch__track::after { content: ""; position: absolute; top: 50%; left: 6px; transform: translateY(-50%); width: 16px; height: 16px; border-radius: 50%; background-color: var(--lumi-sys-color--on-surface-variant, #757575); transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1); display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
-.lumi-switch input[type="checkbox"]:checked + .lumi-switch__track { background-color: var(--lumi-sys-color--accent-fixed, #3186ff); border-color: transparent; }
-.lumi-switch input[type="checkbox"]:checked + .lumi-switch__track .lumi-switch__thumb, .lumi-switch input[type="checkbox"]:checked + .lumi-switch__track::after { left: 22px; width: 24px; height: 24px; background-color: rgb(255, 255, 255); }
-.lumi-switch input[type="checkbox"]:disabled + .lumi-switch__track { opacity: var(--lumi-sys-opacity-state--disabled, 0.38); cursor: not-allowed; }
-.lumi-switch--small .lumi-switch__track, .lumi-switch--mini .lumi-switch__track { width: 32px; height: 20px; }
-.lumi-switch--small .lumi-switch__thumb, .lumi-switch--small .lumi-switch__track::after, .lumi-switch--mini .lumi-switch__thumb, .lumi-switch--mini .lumi-switch__track::after { width: 12px; height: 12px; left: 2px; }
-.lumi-switch--small input[type="checkbox"]:checked + .lumi-switch__track .lumi-switch__thumb, .lumi-switch--small input[type="checkbox"]:checked + .lumi-switch__track::after, .lumi-switch--mini input[type="checkbox"]:checked + .lumi-switch__track .lumi-switch__thumb, .lumi-switch--mini input[type="checkbox"]:checked + .lumi-switch__track::after { left: 12px; width: 16px; height: 16px; }
-
-/* --- Checkbox --- */
-.lumi-checkbox-label { display: inline-flex; align-items: center; gap: var(--lumi-sys-spacing--s, 8px); cursor: pointer; font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 15px; color: var(--lumi-sys-color--on-surface-default, #000000); user-select: none; }
-.lumi-checkbox-label input[type="checkbox"] { position: absolute; opacity: 0; width: 0px; height: 0px; pointer-events: none; }
-.lumi-checkbox { position: relative; width: 24px; height: 24px; border-radius: var(--lumi-sys-shape--small, 8px); border: 2px solid var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55)); background-color: transparent; transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-sizing: border-box; }
-.lumi-checkbox-label:hover .lumi-checkbox { background-color: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.04)); border-color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-checkbox-label input[type="checkbox"]:checked ~ .lumi-checkbox, .lumi-checkbox-label input[type="checkbox"]:indeterminate ~ .lumi-checkbox, .lumi-checkbox.is-indeterminate { background-color: var(--lumi-sys-color--on-surface-default, #000000); border-color: transparent; }
-.lumi-checkbox .lumi-checkmark { font-size: 18px; line-height: 1; color: var(--lumi-sys-color--surface, #ffffff); fill: var(--lumi-sys-color--surface, #ffffff); display: none; user-select: none; }
-.lumi-checkbox-label input[type="checkbox"]:checked ~ .lumi-checkbox .lumi-checkmark, .lumi-checkbox-label input[type="checkbox"]:checked ~ .lumi-checkbox .lumi-checkbox__check { display: block; }
-.lumi-checkbox-label input[type="checkbox"]:indeterminate ~ .lumi-checkbox .lumi-checkbox__indeterminate, .lumi-checkbox.is-indeterminate .lumi-checkbox__indeterminate { display: block; }
-.lumi-checkbox-label input[type="checkbox"]:disabled ~ .lumi-checkbox, .lumi-checkbox-label input[type="checkbox"]:disabled ~ span { opacity: var(--lumi-sys-opacity-state--disabled, 0.38); cursor: not-allowed; }
-
-/* --- Slider --- */
-.lumi-slider-container { display: flex; align-items: center; gap: var(--lumi-sys-spacing--m, 16px); width: 100%; }
-.lumi-slider-row { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xs, 4px); width: 100%; }
-.lumi-slider-label { font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 15px; font-weight: 400; color: var(--lumi-sys-color--on-surface-default, #000000); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lumi-slider { appearance: none; width: calc(100% + 28px); margin-left: -14px; margin-right: -14px; height: 40px; background: transparent; cursor: pointer; box-sizing: border-box; }
-.lumi-slider:focus { outline: none; }
-.lumi-slider::-webkit-slider-runnable-track { height: 4px; --thumb-center: calc(14px + (100% - 28px) * (var(--progress, 50%) / 100%)); --active-end: calc(var(--thumb-center) - 8px + (var(--progress, 50%) / 100%) * 6px); background-image: radial-gradient(circle at calc(100% - 18px) center, var(--lumi-sys-color--on-surface-variant, #757575) 2px, transparent 2.5px), linear-gradient( to right, transparent 0, transparent 14px, var(--lumi-sys-color--on-surface-default, #000000) 14px, var(--lumi-sys-color--on-surface-default, #000000) var(--active-end), transparent var(--active-end), transparent calc(var(--thumb-center) + 8px), var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)) calc(var(--thumb-center) + 8px), var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)) calc(100% - 16px), transparent calc(100% - 16px), transparent 100% ); border-radius: var(--lumi-sys-shape--full, 999px); border-width: medium; border-style: none; border-color: currentcolor; border-image: none; }
-.lumi-slider::-webkit-slider-thumb { appearance: none; width: 32px; height: 32px; border-radius: 50%; background-color: transparent; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Crect x='14' y='6' width='4' height='20' rx='2' fill='%23000000'/%3E%3C/svg%3E"); background-size: 32px 32px; background-repeat: no-repeat; background-position: center center; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; box-sizing: border-box; margin-top: -14px; cursor: pointer; transition: background-color 0.15s; }
-.lumi-slider:hover::-webkit-slider-thumb { background-color: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-slider:active::-webkit-slider-thumb { background-color: var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.12)); }
-.lumi-slider:disabled { opacity: var(--lumi-sys-opacity-state--disabled, 0.38); cursor: not-allowed; }
-.lumi-slider:disabled::-webkit-slider-thumb { cursor: not-allowed; box-shadow: none; }
-.lumi-slider-value { display: flex; align-items: center; justify-content: center; min-width: 64px; height: 40px; padding: 0px 12px; background-color: var(--lumi-sys-color--surface-dim, #f2f0f0); border-radius: var(--lumi-sys-shape--medium, 16px); font-family: var(--ff-mono, 'Google Sans Code', 'Google Sans Mono', monospace); font-size: 15px; font-weight: 400; color: var(--lumi-sys-color--on-surface-default, #000000); flex-shrink: 0; box-sizing: border-box; }
-
-/* --- Text input --- */
-.lumi-input-group { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xs, 4px); width: 100%; }
-.lumi-input-label { font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 14px; font-weight: 500; line-height: 20px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-input { appearance: none; width: 100%; min-height: 48px; padding: 0px 16px; font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 15px; font-weight: 400; line-height: 22px; color: var(--lumi-sys-color--on-surface-default, #000000); background-color: var(--lumi-sys-color--surface-bright, #ffffff); border: 1px solid var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)); border-radius: var(--lumi-sys-shape--large, 16px); background-clip: padding-box; outline: none; box-sizing: border-box; transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s; }
-.lumi-input::placeholder { color: var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55)); opacity: 0.7; }
-.lumi-input:hover { border-color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-input:focus, .lumi-input:focus-visible { border-color: var(--lumi-sys-color--accent-fixed, #3186ff); box-shadow: 0 0 0 2px var(--lumi-sys-color--accent-container, rgba(49, 134, 255, 0.25)); }
-textarea.lumi-input, .lumi-input--area { min-height: 100px; padding: 12px 16px; resize: vertical; line-height: 22px; }
-.lumi-input.is-error, .lumi-input-group.is-error .lumi-input { border-color: var(--lumi-sys-color--error, #ff4c45); }
-.lumi-input-helper { font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif); font-size: 12px; line-height: 16px; color: var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55)); }
-.lumi-input-group.is-error .lumi-input-helper, .lumi-input-helper--error { color: var(--lumi-sys-color--error, #ff4c45); }
-.lumi-input:disabled, .lumi-input.is-disabled { opacity: var(--lumi-sys-opacity-state--disabled, 0.38); background-color: var(--lumi-sys-color--surface-dim, #f2f0f0); cursor: not-allowed; }
-
-/* --- Focus ring --- */
-:focus-visible { outline: 2px solid var(--lumi-sys-color--on-surface-default, #000000) !important; outline-offset: 2px !important; box-shadow: none !important; }
-.lumi-btn:focus-visible, .lumi-switch input[type="checkbox"]:focus-visible + .lumi-switch__track, .lumi-checkbox-label input[type="checkbox"]:focus-visible ~ .lumi-checkbox, .lumi-slider:focus-visible::-webkit-slider-thumb, .lumi-input:focus-visible { outline: 2px solid var(--lumi-sys-color--on-surface-default, #000000); outline-offset: 2px; box-shadow: none; }
-
-/* --- Typography: Display / Headline / Body / Label --- */
-.lumi-display-l { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 42px; line-height: 48px; font-weight: 280; font-variation-settings: "wght" 280, "wdth" 100, "opsz" 42, "ROND" 100; }
-.lumi-display-l-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 42px; line-height: 48px; font-weight: 450; font-variation-settings: "wght" 450, "wdth" 100, "opsz" 42, "ROND" 100; }
-.lumi-display-m { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 36px; line-height: 44px; font-weight: 320; font-variation-settings: "wght" 320, "wdth" 100, "opsz" 36, "ROND" 100; }
-.lumi-display-m-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 36px; line-height: 44px; font-weight: 480; font-variation-settings: "wght" 480, "wdth" 100, "opsz" 36, "ROND" 100; }
-.lumi-display-s { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 32px; line-height: 38px; font-weight: 360; font-variation-settings: "wght" 360, "wdth" 100, "opsz" 32, "ROND" 100; }
-.lumi-display-s-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 32px; line-height: 38px; font-weight: 500; font-variation-settings: "wght" 500, "wdth" 100, "opsz" 32, "ROND" 100; }
-.lumi-headline-l { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 28px; line-height: 36px; font-weight: 350; font-variation-settings: "wght" 350, "wdth" 100, "opsz" 28, "ROND" 20; }
-.lumi-headline-l-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 28px; line-height: 36px; font-weight: 520; font-variation-settings: "wght" 520, "wdth" 100, "opsz" 28, "ROND" 20; }
-.lumi-headline-m { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 24px; line-height: 28px; font-weight: 380; font-variation-settings: "wght" 380, "wdth" 100, "opsz" 24, "ROND" 20; }
-.lumi-headline-m-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 24px; line-height: 28px; font-weight: 540; font-variation-settings: "wght" 540, "wdth" 100, "opsz" 24, "ROND" 20; }
-.lumi-headline-s { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 20px; line-height: 24px; font-weight: 470; font-variation-settings: "wght" 470, "wdth" 94, "opsz" 20, "ROND" 20; }
-.lumi-headline-s-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 20px; line-height: 24px; font-weight: 580; font-variation-settings: "wght" 580, "wdth" 94, "opsz" 20, "ROND" 20; }
-.lumi-body-l { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 17; }
-.lumi-body-l-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 540; font-variation-settings: "wght" 540, "wdth" 92, "opsz" 17; font-variant-numeric: tabular-nums; }
-.lumi-body-m { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; line-height: 20px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 15; }
-.lumi-body-m-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; line-height: 20px; font-weight: 540; font-variation-settings: "wght" 540, "wdth" 92, "opsz" 15; font-variant-numeric: tabular-nums; }
-.lumi-body-s { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; line-height: 17px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 13; }
-.lumi-body-s-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; line-height: 17px; font-weight: 540; font-variation-settings: "wght" 540, "wdth" 92, "opsz" 13; font-variant-numeric: tabular-nums; }
-.lumi-label-l { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 370; font-variation-settings: "wght" 370, "wdth" 92, "opsz" 17; }
-.lumi-label-l-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 510; font-variation-settings: "wght" 510, "wdth" 92, "opsz" 17; }
-.lumi-label-m { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; line-height: 20px; font-weight: 370; font-variation-settings: "wght" 370, "wdth" 92, "opsz" 15; }
-.lumi-label-m-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; line-height: 20px; font-weight: 510; font-variation-settings: "wght" 510, "wdth" 92, "opsz" 15; }
-.lumi-label-s { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; line-height: 20px; font-weight: 370; font-variation-settings: "wght" 370, "wdth" 92, "opsz" 13; }
-.lumi-label-s-emphasized { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; line-height: 20px; font-weight: 510; font-variation-settings: "wght" 510, "wdth" 92, "opsz" 13; }
-
-/* --- Typography: Monospace / Extended (Google Sans Code) --- */
-.lumi-blockquote { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-style: italic; font-size: 22px; line-height: 30px; font-weight: 300; font-variation-settings: "wght" 300, "opsz" 22, "MONO" 0; }
-.lumi-takeaway { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-style: italic; font-size: 17px; line-height: 24px; font-weight: 400; font-variation-settings: "wght" 400, "opsz" 17, "MONO" 0; }
-.lumi-caption { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-style: italic; font-size: 13px; line-height: 20px; font-weight: 400; font-variation-settings: "wght" 400, "opsz" 13, "MONO" 0; }
-.lumi-code { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-size: 15px; line-height: 20px; font-weight: 400; font-variation-settings: "wght" 400, "MONO" 1; }
-.lumi-bullet { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-size: 15px; line-height: 24px; font-weight: 650; font-variation-settings: "wght" 650, "MONO" 1; }
-
-/* --- Cards & attribution --- */
-.lumi-summary-card { padding: var(--lumi-sys-spacing--l, 16px); background-color: var(--lumi-sys-color--surface-container, #f2f0f0); border-radius: var(--lumi-sys-shape--medium, 12px); color: var(--lumi-sys-color--on-surface-default, #000000); font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; line-height: 20px; box-sizing: border-box; }
-.lumi-link-card { display: flex; align-items: center; justify-content: space-between; padding: var(--lumi-sys-spacing--l, 16px); background-color: var(--lumi-sys-color--surface-container, #f2f0f0); border-radius: var(--lumi-sys-shape--medium, 12px); text-decoration: none; color: var(--lumi-sys-color--on-surface-default, #000000); transition: background-color 0.15s; box-sizing: border-box; }
-.lumi-link-card:hover { background-color: var(--lumi-sys-color--surface-container-high, #e6e6e6); }
-.lumi-attribution-buffer { margin-top: var(--lumi-sys-spacing--xxl, 24px); font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; color: var(--lumi-sys-color--on-surface-de-emphasis, rgba(0, 0, 0, 0.55)); }
-.lumi-card { background-color: var(--lumi-sys-color--surface-dim, #f2f0f0); border-radius: var(--lumi-sys-shape--large-max, 24px); padding: var(--lumi-sys-spacing--3xl, 28px); display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--s, 8px); width: 100%; box-sizing: border-box; }
-.lumi-card-title { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 20px; font-weight: 500; font-variation-settings: "wght" 470, "wdth" 94, "opsz" 20; color: var(--lumi-sys-color--on-surface, #000000); margin: 0px; }
-.lumi-card-subtitle { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 13px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 13; color: var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55)); margin: 0px; }
-.lumi-card-body { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 15; color: var(--lumi-sys-color--on-surface, #000000); margin: var(--lumi-sys-spacing--xs, 4px) 0 0 0; }
-.lumi-overlay-card { background-color: var(--surface-translucent, rgba(255, 255, 255, 0.88)); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--stroke-default); border-radius: var(--lumi-sys-shape--medium, 12px); padding: var(--lumi-sys-spacing--m, 12px) var(--lumi-sys-spacing--l, 16px); color: var(--on-surface); box-shadow: var(--lumi-sys-elevation--level1); box-sizing: border-box; }
-
-/* --- Progress bar --- */
-.lumi-progress-tracker { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xs, 4px); width: 100%; }
-.lumi-progress-bar { width: 100%; height: 8px; background-color: var(--lumi-sys-color--stroke-default, #e3e3e3); border-radius: var(--lumi-sys-shape--full, 999px); overflow: hidden; }
-.lumi-progress-fill { height: 100%; background-color: var(--lumi-sys-color--accent-fixed, #3186ff); border-radius: var(--lumi-sys-shape--full, 999px); transition: width 0.3s; }
-
-/* --- Accordion (card group variant) --- */
-.lumi-accordion-group { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--s, 8px); }
-.lumi-accordion-group .lumi-accordion-item { background-color: var(--lumi-sys-color--surface-container, #f2f0f0); border-radius: var(--lumi-sys-shape--medium, 12px); overflow: hidden; transition: background-color 0.15s; }
-.lumi-accordion-group .lumi-accordion-header { padding: var(--lumi-sys-spacing--l, 16px); font-family: var(--ff-sans, sans-serif); font-size: 15px; font-weight: 540; cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-accordion-group .lumi-accordion-chevron { transition: transform 0.2s; font-size: 12px; }
-.lumi-accordion-group .lumi-accordion-item.active .lumi-accordion-chevron { transform: rotate(180deg); }
-.lumi-accordion-group .lumi-accordion-body { display: none; padding: 0 var(--lumi-sys-spacing--l, 16px) var(--lumi-sys-spacing--l, 16px) var(--lumi-sys-spacing--l, 16px); font-family: var(--ff-sans, sans-serif); font-size: 15px; color: var(--lumi-sys-color--on-surface-de-emphasis, rgba(0, 0, 0, 0.55)); line-height: 20px; }
-.lumi-accordion-group .lumi-accordion-item.active .lumi-accordion-body { display: block; }
-
-/* --- Accordion (borderless list variant) --- */
-.lumi-accordion { display: flex; flex-direction: column; width: 100%; border-top: 1px solid var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-accordion-item { display: flex; flex-direction: column; width: 100%; background: transparent; border-radius: 0px; border-bottom: 1px solid var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-accordion-header { display: flex; justify-content: space-between; align-items: center; padding: var(--lumi-sys-spacing--xl, 20px) 0; cursor: pointer; user-select: none; }
-.lumi-accordion-title { margin: 0px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-accordion-item.active .lumi-accordion-content { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--l, 16px); }
-.lumi-accordion-content { display: none; padding-bottom: var(--lumi-sys-spacing--xxl, 24px); }
-.lumi-accordion-field { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xxs, 2px); }
-.lumi-accordion-field-label { margin: 0px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-accordion-field-val { margin: 0px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-
-/* --- Segmented control --- */
-.lumi-segmented-group { display: flex; background-color: var(--lumi-sys-color--surface-container, #f2f0f0); padding: 4px; border-radius: var(--lumi-sys-shape--full, 999px); gap: 4px; }
-.lumi-segmented-btn { flex: 1 1 0%; padding: 8px 16px; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; border-radius: var(--lumi-sys-shape--full, 999px); background-color: transparent; font-family: var(--ff-sans, sans-serif); font-size: 14px; font-weight: 510; cursor: pointer; color: var(--lumi-sys-color--on-surface-de-emphasis, rgba(0, 0, 0, 0.55)); transition: 0.2s; }
-.lumi-segmented-btn.is-active { background-color: var(--lumi-sys-color--surface-bright, #ffffff); color: var(--lumi-sys-color--on-surface-default, #000000); box-shadow: var(--lumi-sys-elevation--level1); }
-
-/* --- Tabs --- */
-.lumi-tab-group { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--4xl, 36px); width: 100%; }
-.lumi-tab-bar { display: flex; gap: var(--lumi-sys-spacing--l, 16px); padding-bottom: 0px; overflow-x: auto; scrollbar-width: none; }
-.lumi-tab-bar::-webkit-scrollbar { display: none; }
-.lumi-tab { height: 40px; padding: 0 var(--lumi-sys-spacing--xl, 20px); display: flex; align-items: center; justify-content: center; font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 370; font-variation-settings: "wght" 370, "wdth" 92, "opsz" 17; color: var(--lumi-sys-color--on-surface-de-emphasis, rgba(0, 0, 0, 0.55)); background: transparent; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; border-radius: var(--lumi-sys-shape--full, 999px); cursor: pointer; white-space: nowrap; transition: background-color 0.15s, color 0.15s; }
-.lumi-tab:hover { color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-tab.active { background-color: var(--lumi-sys-color--surface-container-high, #f2f0f0); color: var(--lumi-sys-color--on-surface-default, #000000); font-weight: 510; font-variation-settings: "wght" 510, "wdth" 92, "opsz" 17; }
-.lumi-tab-content { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--m, 12px); padding-top: 0px; padding-bottom: 0px; }
-.lumi-tab-content .lumi-body-l-emphasized, .lumi-tab-content .lumi-headline-s { margin: 0px; }
-.lumi-tab-content .lumi-body-l { margin: 0px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-
-/* --- Callout / pullquote --- */
-.lumi-callout { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xs, 4px); width: 100%; }
-.lumi-callout .lumi-body-l-emphasized { margin: 0px; }
-.lumi-pullquote { display: flex; gap: var(--lumi-sys-spacing--xl, 20px); width: 100%; margin: 0px; }
-.lumi-pullquote-mark { width: 30px; height: 22px; flex-shrink: 0; margin-top: 4px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-pullquote-body { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--l, 16px); flex: 1 1 0%; min-width: 0px; }
-p.lumi-pullquote-text, .lumi-pullquote-text { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-style: italic; font-weight: 300; font-variation-settings: "wght" 300, "opsz" 22, "MONO" 0; color: var(--lumi-sys-color--on-surface-default, #000000); margin: 0px; font-size: 22px !important; line-height: 30px !important; }
-.lumi-pullquote-cite { display: flex; flex-direction: column; font-style: normal; }
-.lumi-pullquote-cite .lumi-de-emphasis { color: var(--lumi-sys-color--on-surface-de-emphasis, rgba(0, 0, 0, 0.55)); }
-
-/* --- Data table (simple) --- */
-.lumi-data-table-container { width: 100%; overflow-x: auto; border-radius: var(--lumi-sys-shape--medium, 12px); border: 1px solid var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)); }
-.lumi-data-table { width: 100%; border-collapse: collapse; font-family: var(--ff-sans, sans-serif); font-size: 14px; text-align: left; }
-.lumi-data-table th { padding: 12px 16px; font-weight: 600; background-color: var(--lumi-sys-color--surface-container, #f2f0f0); border-bottom: 1px solid var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)); color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-data-table td { padding: 12px 16px; border-bottom: 1px solid var(--lumi-sys-color--stroke-default, rgba(0, 0, 0, 0.12)); color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-data-table tr:last-child td { border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
-
-/* --- Table widget (prose-style) --- */
-.lumi-table-widget { display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--xxl, 24px); width: 100%; }
-.lumi-table-title { margin: 0px; color: var(--lumi-sys-color--on-surface-default, #000000); }
-.lumi-table { width: 100%; border-collapse: collapse; font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); text-align: left; }
-.lumi-table th { padding: 12px 16px 12px 0px; font-size: 17px; line-height: 24px; font-weight: 540; font-variation-settings: "wght" 540, "wdth" 92, "opsz" 17; color: var(--lumi-sys-color--on-surface-default, #000000); border-bottom: 1px solid var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-table td { padding: 16px 16px 16px 0px; font-size: 17px; line-height: 24px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 17; color: var(--lumi-sys-color--on-surface-default, #000000); border-bottom: 1px solid var(--lumi-sys-color--on-surface-low, rgba(0, 0, 0, 0.08)); }
-.lumi-table td:last-child, .lumi-table th:last-child { padding-right: 0px; }
-.lumi-table tr.lumi-table-ellipsis-row td { padding: 16px 0px 0px; border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; color: var(--lumi-sys-color--on-surface-variant, rgba(0, 0, 0, 0.55)); }
-
-/* --- Code block --- */
-.lumi-code-block { background-color: var(--lumi-sys-color--code-background, #000000); border-radius: var(--lumi-sys-shape--xl-max, 40px); padding: 32px; display: flex; flex-direction: column; gap: var(--lumi-sys-spacing--l, 16px); width: 100%; box-sizing: border-box; }
-.lumi-code-header { display: flex; justify-content: space-between; align-items: center; width: 100%; }
-.lumi-code-lang { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 15px; font-weight: 500; font-variation-settings: "wght" 540, "wdth" 92, "opsz" 15; color: var(--lumi-sys-color--code-primary-text, #ffffff); }
-.lumi-code-copy { background: transparent; border-width: medium; border-style: none; border-color: currentcolor; border-image: none; color: var(--lumi-sys-color--code-primary-text, #ffffff); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 4px; border-radius: var(--lumi-sys-shape--full, 999px); transition: background-color 0.2s; }
-.lumi-code-copy:hover { background-color: rgba(255, 255, 255, 0.1); }
-.lumi-code-snippet { margin: 0px; overflow-x: auto; width: 100%; }
-.lumi-code-snippet code { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-size: 15px; line-height: 20px; color: var(--lumi-sys-color--code-primary-text, #ffffff); display: block; white-space: pre; }
-
-/* --- Section / prose --- */
-.lumi-section { display: flex; flex-direction: column; align-items: flex-start; width: 100%; }
-.lumi-section h1 { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 28px; line-height: 36px; font-weight: 350; font-variation-settings: "wght" 350, "wdth" 100, "opsz" 28; color: var(--lumi-sys-color--on-surface, #000000); margin-top: var(--lumi-sys-spacing--m, 12px); margin-bottom: var(--lumi-sys-spacing--xxl, 24px); }
-.lumi-section h1:first-child { margin-top: 0px; }
-.lumi-section h2 { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 24px; line-height: 28px; font-weight: 380; font-variation-settings: "wght" 380, "wdth" 100, "opsz" 24; color: var(--lumi-sys-color--on-surface, #000000); margin-top: var(--lumi-sys-spacing--m, 12px); margin-bottom: var(--lumi-sys-spacing--m, 12px); }
-.lumi-section h2:first-child { margin-top: 0px; }
-.lumi-section h3 { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 20px; line-height: 24px; font-weight: 470; font-variation-settings: "wght" 470, "wdth" 94, "opsz" 20; color: var(--lumi-sys-color--on-surface, #000000); margin-top: var(--lumi-sys-spacing--m, 12px); margin-bottom: var(--lumi-sys-spacing--xs, 4px); }
-.lumi-section h3:first-child { margin-top: 0px; }
-.lumi-section p { font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 17; color: var(--lumi-sys-color--on-surface, #000000); margin-top: 0px; margin-bottom: var(--lumi-sys-spacing--m, 12px); }
-.lumi-section p:last-child { margin-bottom: 0px; }
-.lumi-section ul { list-style: none; padding: 0px; margin: 0 0 var(--lumi-sys-spacing--m, 12px) 0; width: 100%; }
-.lumi-section ul:last-child { margin-bottom: 0px; }
-.lumi-section li { position: relative; padding-left: 40px; padding-bottom: 12px; font-family: var(--ff-sans, 'Google Sans Flex', sans-serif); font-size: 17px; line-height: 24px; font-weight: 400; font-variation-settings: "wght" 400, "wdth" 92, "opsz" 17; color: var(--lumi-sys-color--on-surface, #000000); box-sizing: border-box; }
-.lumi-section li:last-child { padding-bottom: 0px; }
-.lumi-section li::before { content: "○"; position: absolute; left: 3.5px; top: 0px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; font-family: var(--ff-mono, 'Google Sans Code', monospace); font-size: 15px; font-weight: 650; font-variation-settings: "MONO" 1, "wght" 650; color: var(--lumi-sys-color--on-surface, #000000); }
-.lumi-section li ul { margin-top: 12px; margin-bottom: 0px; padding-left: 40px; }
-
-/* --- Chart legend (1:1 series color match) --- */
-.lumi-chart-header, .lumi-chart-title { margin-bottom: 32px; }
-.lumi-chart-legend { display: flex; justify-content: center; align-items: center; gap: 24px; margin-top: 32px; padding-top: 0px; width: 100%; flex-wrap: wrap; }
-.lumi-legend-item { display: inline-flex; align-items: center; gap: 8px; }
-.lumi-legend-dot { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.lumi-legend-dot-swatch { width: 20px; height: 20px; border-radius: 50%; display: block; }
-span.lumi-legend-dot[style*="background"] { width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.lumi-legend-label { font-family: var(--ff-mono, 'Google Sans Code', monospace); font-style: italic; font-size: 13px; font-weight: 400; line-height: 20px; color: var(--lumi-sys-color--on-surface, #000000); font-variation-settings: "MONO" 0; white-space: nowrap; }
-
-/* Canonical themed <select>. Uses element+class specificity (select.lumi-select)
-   so it intentionally wins over any model hand-rolled `.lumi-select` rule: the
-   runtime stylesheet is injected before widget <style> blocks, so a bare
-   `.lumi-select` (same specificity, later) would otherwise override it. This
-   provides appearance:none + a theme-neutral chevron so no native OS arrow leaks. */
-select.lumi-select {
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  width: 100%;
-  padding: var(--lumi-sys-spacing--s, 8px) 40px var(--lumi-sys-spacing--s, 8px)
-    var(--lumi-sys-spacing--m, 12px);
-  border: 1px solid var(--stroke-default);
-  border-radius: var(--r-full, 999px);
-  background-color: var(--surface);
-  color: var(--on-surface);
-  font-family: var(--ff-sans, 'Google Sans Flex', sans-serif);
-  font-size: 15px;
-  line-height: 20px;
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2380868b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 14px center;
-  background-size: 14px;
-}
-select.lumi-select:focus-visible {
-  outline: 2px solid var(--lumi-sys-color--accent-fixed, #3186ff);
-  outline-offset: 2px;
-}
-
-/* Toggle / filter chip. Models frequently emit `<button class="lumi-chip">`
-   (or `.lumi-chip-btn`, `.lumi-filter-btn`, `[class^="lumi-chip-"]`, with
-   `.is-active`/`.active`/`.is-selected`) for toggle pills; without a
-   canonical rule these fall back to native (retro) browser button chrome.
-   Theme-aware via runtime tokens so it is correct in light and dark. */
-.lumi-chip,
-[class^="lumi-chip"],
-[class*=" lumi-chip"],
-[class^="lumi-pill"],
-[class*=" lumi-pill"] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--lumi-sys-spacing--s, 8px);
-  min-height: 32px;
-  padding: 0 16px;
-  font-family: var(--ff-sans, 'Google Sans Flex', 'Google Sans', sans-serif);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  color: var(--lumi-sys-color--on-surface-default, #1f1f1f);
-  background: var(--lumi-sys-color--surface-dim, #f2f0f0);
-  border: 1px solid transparent;
-  border-radius: var(--lumi-sys-shape--full, 999px);
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-  box-sizing: border-box;
-  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
-  -webkit-appearance: none;
-  appearance: none;
-}
-.lumi-chip:hover,
-[class^="lumi-chip"]:hover,
-[class*=" lumi-chip"]:hover,
-[class^="lumi-pill"]:hover,
-[class*=" lumi-pill"]:hover {
-  background: var(--lumi-sys-color--surface-container-high, #e6e6e6);
-}
-.lumi-chip.is-active,
-.lumi-chip.active,
-.lumi-chip.is-selected,
-.lumi-chip.selected,
-.lumi-chip[aria-pressed="true"],
-.lumi-chip[aria-selected="true"],
-[class^="lumi-chip"].is-active,
-[class^="lumi-chip"].active,
-[class^="lumi-chip"].is-selected,
-[class^="lumi-chip"].selected,
-[class^="lumi-chip"][aria-pressed="true"],
-[class^="lumi-chip"][aria-selected="true"],
-[class*=" lumi-chip"].is-active,
-[class*=" lumi-chip"].active,
-[class*=" lumi-chip"].is-selected,
-[class*=" lumi-chip"].selected,
-[class^="lumi-pill"].is-active,
-[class^="lumi-pill"].active,
-[class*=" lumi-pill"].is-active,
-[class*=" lumi-pill"].active {
-  color: var(--lumi-sys-color--accent-fixed, #3186ff);
-  background: var(--lumi-sys-color--accent-container, rgba(49, 134, 255, 0.14));
-  border-color: transparent;
-  font-weight: 600;
-}
-.lumi-chip:focus-visible,
-[class^="lumi-chip"]:focus-visible,
-[class*=" lumi-chip"]:focus-visible,
-[class^="lumi-pill"]:focus-visible,
-[class*=" lumi-pill"]:focus-visible {
-  outline: 2px solid var(--lumi-sys-color--accent-fixed, #3186ff);
-  outline-offset: 2px;
-}
-
-/* ============================================================
- * DIAGRAM GUARD — SVG <text> is fill-only.
- *   An inherited group stroke (e.g. `.node:hover { stroke }` on a <g>)
- *   otherwise cascades into child <text>, thickening glyph outlines
- *   (fake-bold) and recoloring the label. Highlight strokes belong on
- *   shapes (rect/path); text never paints a stroke.
- * ============================================================ */
-svg text { stroke: none; paint-order: fill; }
-
-</style>
-<style id="lumi-surface-button-fallbacks">
-.widget-container {
-  width: 100% !important;
-  max-width: 100% !important;
-  padding-inline: 0 !important;
-  box-sizing: border-box;
-}
-:root {
-  --lumi-sys-color--surface-translucent: rgba(255, 255, 255, 0.88);
-  --surface-translucent: var(--lumi-sys-color--surface-translucent, rgba(255, 255, 255, 0.88));
-  --surface-glass: var(--lumi-sys-color--surface-translucent, rgba(255, 255, 255, 0.88));
-}
-:root[data-theme="dark"], body.dark-mode {
-  --lumi-sys-color--surface-translucent: rgba(24, 24, 27, 0.88);
-  --surface-translucent: rgba(24, 24, 27, 0.88);
-  --surface-glass: rgba(24, 24, 27, 0.88);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --lumi-sys-color--surface-translucent: rgba(24, 24, 27, 0.88);
-    --surface-translucent: rgba(24, 24, 27, 0.88);
-    --surface-glass: rgba(24, 24, 27, 0.88);
-  }
-}
-button {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 8px 18px;
-  font-family: var(--ff-sans, 'Google Sans Flex', sans-serif);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--on-surface, #000000);
-  background-color: var(--lumi-sys-color--surface-bright, #ffffff);
-  border: 1px solid var(--stroke-default, #e3e3e3);
-  border-radius: 999px;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-button:hover {
-  background-color: var(--surface-container-high, #e6e6e6);
-}
-button.active, button.is-active, button.selected, button.is-selected, button[aria-pressed="true"], button[aria-selected="true"] {
-  background-color: var(--accent-container, #dcf1ff);
-  color: var(--accent-fixed, #3186ff);
-  border-color: transparent;
-}
-.lumi-btn, [class^="lumi-btn-"], [class*=" lumi-btn-"] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 38px;
-  padding: 8px 18px;
-  background-color: var(--lumi-sys-color--surface-bright, #ffffff);
-  color: var(--on-surface, #000000);
-  border: 1px solid var(--stroke-default, #e3e3e3);
-  border-radius: 999px;
-  box-sizing: border-box;
-}
-.lumi-btn--primary, .lumi-btn-primary {
-  background-color: var(--lumi-sys-color--accent, #9dd2ff);
-  color: var(--lumi-sys-color--on-surface-default, #000000);
-  border-color: transparent;
-}
-.lumi-btn--primary:hover, .lumi-btn-primary:hover {
-  background-color: var(--lumi-sys-color--accent-container, #dcf1ff);
-}
-:where(.lumi-chip, [class^="lumi-chip"], [class*=" lumi-chip"], [class^="lumi-pill"], [class*=" lumi-pill"]) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 32px;
-  padding: 0 16px;
-  font-family: var(--ff-sans, 'Google Sans Flex', sans-serif);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--on-surface, #1f1f1f);
-  background: var(--surface-dim, #f2f0f0);
-  border: 1px solid transparent;
-  border-radius: 999px;
-  cursor: pointer;
-}
-:where(.lumi-chip.is-active, .lumi-chip.active, [class^="lumi-chip"].is-active, [class^="lumi-chip"].active, [class*=" lumi-chip"].is-active, [class*=" lumi-chip"].active, [class^="lumi-pill"].is-active, [class^="lumi-pill"].active) {
-  color: var(--accent-fixed, #3186ff);
-  background: var(--accent-container, rgba(49, 134, 255, 0.14));
-  border-color: transparent;
-  font-weight: 600;
-}
-</style>
-
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"
-    onerror="let s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js';document.head.appendChild(s)"></script>
-
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MetalSlice v2.0 — Apple M5 Pro Memory Hierarchy, Metal 4.1 MTLTensor (NAX) &amp; Conservation-Gated Telemetry</title>
   <style>
-    html, body {
-      background: var(--body-bg, var(--lumi-sys-color--surface, #fdfcfc));
-      color: var(--on-surface, #000000);
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --blue: #0072B2;
+      --sky: #0284c7;
+      --orange: #D55E00;
+      --amber: #d97706;
+      --teal: #009E73;
+      --pink: #CC79A7;
+      --slate: #64748b;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --red-bd: #fecaca;
+    }
+    * { box-sizing: border-box; }
+    body {
       margin: 0;
-      padding: 0;
-      font-family: var(--ff-sans, 'Google Sans Flex', -apple-system, sans-serif);
-      -webkit-font-smoothing: antialiased;
-      overflow-y: auto;
-    }
-
-    .dashboard-wrapper {
-      max-width: 1040px;
-      margin: 0 auto;
-      padding: 28px 20px 48px 20px;
-      box-sizing: border-box;
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-
-    .header-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--stroke-default, #e3e3e3);
-    }
-
-    .title-group {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .repo-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: var(--surface-dim, #f2f0f0);
-      color: var(--on-surface, #000000);
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-family: var(--ff-mono, monospace);
-      font-size: 12px;
-      font-weight: 500;
-      text-decoration: none;
-      border: 1px solid var(--stroke-default, #e3e3e3);
-      transition: background 0.15s ease;
-    }
-    .repo-badge:hover {
-      background: var(--surface-container-high, #e6e6e6);
-    }
-
-    .spec-banner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 14px;
-      background: var(--surface-dim, #f2f0f0);
-      border-radius: 8px;
-      font-family: var(--ff-mono, monospace);
-      font-size: 12px;
-      color: var(--on-surface-variant, rgba(0,0,0,0.65));
-      border: 1px solid var(--stroke-default, #e3e3e3);
-    }
-    .spec-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--positive, #008052);
-    }
-
-    .main-tabs {
-      display: flex;
-      gap: 8px;
-      border-bottom: 2px solid var(--surface-dim, #f2f0f0);
-      padding-bottom: 2px;
-      overflow-x: auto;
-    }
-
-    .main-tab-btn {
-      background: transparent;
-      border: none;
-      border-bottom: 3px solid transparent;
-      border-radius: 0;
-      padding: 10px 16px;
-      font-family: var(--ff-sans);
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--on-surface-variant);
-      cursor: pointer;
-      transition: all 0.15s ease;
-      white-space: nowrap;
-    }
-    .main-tab-btn:hover {
-      color: var(--on-surface);
-      background: transparent;
-    }
-    .main-tab-btn.is-active {
-      color: var(--primary, #3186ff);
-      border-bottom-color: var(--primary, #3186ff);
-      font-weight: 600;
-      background: transparent;
-    }
-
-    .metrics-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
-    }
-
-    .metric-card {
-      background: var(--surface-dim, #f2f0f0);
-      border-radius: 12px;
-      padding: 14px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      border: 1px solid var(--stroke-default, #e3e3e3);
-    }
-
-    .metric-label {
-      font-size: 12px;
-      color: var(--on-surface-variant);
-      font-weight: 500;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-
-    .metric-value {
-      font-family: var(--ff-mono);
-      font-size: 20px;
-      font-weight: 700;
-      color: var(--on-surface);
-    }
-
-    .metric-subtext {
-      font-size: 12px;
-      font-weight: 500;
-    }
-
-    .control-deck {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .segmented-controls {
-      display: flex;
-      gap: 4px;
-      background: var(--surface-dim, #f2f0f0);
-      padding: 4px;
-      border-radius: 999px;
-      border: 1px solid var(--stroke-default, #e3e3e3);
-      overflow-x: auto;
-    }
-
-    .segmented-btn {
-      border: none;
-      background: transparent;
-      color: var(--on-surface-variant);
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-family: var(--ff-sans);
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease;
-      white-space: nowrap;
-    }
-
-    .segmented-btn.is-active {
-      background: var(--surface-bright, #ffffff);
-      color: var(--on-surface);
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-      font-weight: 600;
-    }
-
-    .chart-container-card {
-      background: var(--surface-bright, #ffffff);
-      border: 1px solid var(--stroke-default, #e3e3e3);
-      border-radius: 14px;
-      padding: 18px;
-      box-shadow: var(--lumi-sys-elevation--level1);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .chart-viewport {
-      position: relative;
-      width: 100%;
-      height: 380px;
-    }
-
-    .insight-callout {
-      background: var(--surface-dim, #f2f0f0);
-      border-left: 4px solid var(--primary, #3186ff);
-      border-radius: 0 10px 10px 0;
-      padding: 12px 16px;
-      font-family: var(--ff-mono);
-      font-size: 13px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
       line-height: 1.55;
-      color: var(--on-surface);
     }
-
-    .insight-highlight {
-      color: var(--primary, #3186ff);
-      font-weight: 600;
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 64px; }
+    header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      color: #f8fafc;
+      border-radius: 14px;
+      padding: 28px 32px;
+      margin-bottom: 22px;
+      box-shadow: 0 10px 25px rgba(15,23,42,0.12);
     }
-
-    .architecture-box {
-      background: var(--surface-dim, #f2f0f0);
-      border: 1px solid var(--stroke-default, #e3e3e3);
-      border-radius: 12px;
-      padding: 16px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      font-size: 13px;
-      line-height: 1.5;
+    header h1 { margin: 0 0 8px; font-size: 1.75rem; line-height: 1.25; font-weight: 750; }
+    header p { margin: 0 0 16px; color: #cbd5e1; font-size: 0.98rem; max-width: 880px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px;
+      font-size: 0.78rem; font-weight: 600; background: rgba(255,255,255,0.12); color: #e2e8f0;
+      text-decoration: none;
     }
-
-    .code-pill {
-      font-family: var(--ff-mono);
-      background: var(--surface-container-high, #e6e6e6);
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 12px;
+    .badge.cta { background: var(--blue); color: #fff; }
+    .spec-strip {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 18px; margin-bottom: 18px; font-size: 0.86rem; color: var(--muted);
+      display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
     }
-
-    .footer-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding-top: 16px;
-      border-top: 1px solid var(--stroke-default, #e3e3e3);
-      font-size: 12px;
-      color: var(--on-surface-variant);
+    .spec-strip strong { color: var(--ink); }
+    .gate-banner {
+      background: var(--red-bg); border: 1px solid var(--red-bd); border-radius: 10px;
+      padding: 14px 18px; margin-bottom: 22px; font-size: 0.88rem; color: #7f1d1d;
     }
-
-    @media (max-width: 640px) {
-      .metrics-grid {
-        grid-template-columns: 1fr;
-      }
-      .chart-viewport {
-        height: 290px;
-      }
+    .gate-banner strong { color: #991b1b; }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px; margin-bottom: 24px;
     }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px; box-shadow: 0 1px 3px rgba(15,23,42,0.04);
+    }
+    .kpi .lbl { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .kpi .val { font-size: 1.55rem; font-weight: 750; margin: 4px 0; color: var(--blue); }
+    .kpi .sub { font-size: 0.83rem; color: var(--muted); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 20px 22px; margin-bottom: 22px; box-shadow: 0 2px 6px rgba(15,23,42,0.04);
+    }
+    .card-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px;
+    }
+    .card-head h2 { margin: 0; font-size: 1.18rem; font-weight: 700; }
+    .card-desc { margin: 0 0 14px; font-size: 0.9rem; color: var(--muted); }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn {
+      border: 1px solid var(--border); background: #f8fafc; color: var(--ink);
+      padding: 6px 13px; border-radius: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer;
+    }
+    .btn.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .canvas-box { position: relative; width: 100%; }
+    canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #fff; }
+    .tooltip {
+      position: fixed; pointer-events: none; display: none; z-index: 50;
+      background: rgba(15,23,42,0.94); color: #f8fafc; padding: 8px 12px;
+      border-radius: 8px; font-size: 0.8rem; line-height: 1.4; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+    th:first-child, td:first-child { text-align: left; font-weight: 600; }
+    th { background: #f1f5f9; color: var(--ink); font-weight: 700; }
+    tr:hover td { background: #f8fafc; }
+    .scroll-x { overflow-x: auto; }
+    footer { text-align: center; font-size: 0.84rem; color: var(--muted); margin-top: 28px; }
+    footer a { color: var(--blue); text-decoration: none; font-weight: 600; }
   </style>
-
-  <script id="lumi-os-theme-init">
-  (function() {
-    function syncBody() {
-      var dt = document.documentElement.getAttribute('data-theme');
-      if (document.body && (dt === 'dark' || dt === 'light')) {
-        document.body.classList.toggle('dark-mode', dt === 'dark');
-      }
-    }
-    function syncTheme(theme) {
-      if (theme !== 'dark' && theme !== 'light') return;
-      document.documentElement.setAttribute('data-theme', theme);
-      syncBody();
-    }
-    if (typeof MutationObserver === 'function') {
-      new MutationObserver(syncBody).observe(document.documentElement, {
-        attributes: true, attributeFilter: ['data-theme']
-      });
-    }
-    if (typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', syncBody);
-    }
-    try {
-      var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
-      if (mq) {
-        var cur = document.documentElement.getAttribute('data-theme');
-        if (!cur) {
-          syncTheme(mq.matches ? 'dark' : 'light');
-        }
-        mq.addEventListener('change', function(e) {
-          syncTheme(e.matches ? 'dark' : 'light');
-        });
-      }
-    } catch (e) {}
-  })();
-  </script>
 </head>
 <body>
+<div class="wrap">
+  <header>
+    <h1>MetalSlice v2.0: Apple M5 Pro Memory Hierarchy, Metal 4.1 Multi-Plane MTLTensor &amp; GPU Telemetry</h1>
+    <p>An empirical hardware systems characterization across Coalesced Metal STREAM, native Metal 4.1 <code>MTLTensorAuxiliaryPlaneDescriptor</code> (Neural Accelerators), <code>MLX 0.32.5</code>, and <code>ggml-metal 1.2.0</code> under pre-registered conservation gates.</p>
+    <div class="badges">
+      <a class="badge cta" href="https://github.com/FortOnwe/MetalSlice">GitHub Repository</a>
+      <a class="badge" href="https://github.com/FortOnwe/MetalSlice/blob/main/analysis.md">Technical Monograph</a>
+      <a class="badge" href="https://github.com/FortOnwe/MetalSlice/blob/main/HYPOTHESIS.md">Pre-Registered Gates</a>
+      <a class="badge" href="https://github.com/FortOnwe/MetalSlice/blob/main/DISCOVERY_CLAIM.md">Claims &amp; Retractions</a>
+    </div>
+  </header>
 
-<div class="dashboard-wrapper">
-  <!-- Top Header -->
-  <div class="header-bar">
-    <div class="title-group">
-      <h1 style="margin: 0; font-size: 24px; font-weight: 700; color: var(--on-surface);">MetalSlice Benchmark Suite</h1>
-      <div style="font-size: 14px; color: var(--on-surface-variant); margin-top: 2px;">
-        Block-Quantized GEMV Memory-Bus Saturation, Cache Isolation &amp; DVFS Energy Scaling
+  <div class="spec-strip">
+    <span><strong>System:</strong> Apple MacBook Pro (Mac17,8), Apple M5 Pro (18 CPU, 20 GPU cores)</span>
+    <span><strong>Memory:</strong> 48 GB Unified LPDDR5X (307.2 GB/s bus)</span>
+    <span><strong>OS / SDK:</strong> macOS 27.2.1 (26B131), Metal 4.1 (Apple10)</span>
+    <span><strong>Stacks:</strong> MLX 0.32.5, ggml 1.2.0, macmon 0.10.0</span>
+  </div>
+
+  <div class="gate-banner">
+    <strong>Pre-Registered Conservation Gate Notice (HYPOTHESIS.md &sect;3):</strong> Audit confirmed <code>macmon 0.10.0</code> <code>all_power == cpu+gpu+ane</code> (within <code>1e-6 W</code>, strictly excluding DRAM), <code>ram_power</code> reported <code>0.0 W</code> across all active M5 Pro trials, and concurrent host activity drifted idle baseline power above <code>1.0 W</code> (<code>idle_all &sigma; = 6.87 W</code>). Per Gate 3, DRAM-inclusive <code>PSTR</code> total-energy claims are withheld, and v1&rsquo;s &ldquo;FP16 beats INT4 on total energy&rdquo; and &ldquo;Non-PoT G=72/96 peak&rdquo; claims are formally retracted. Dedicated active GPU die power (<code>act_gpu_w</code>, SD &lt; 0.7 W) and CLPC clocks remain tightly repeatable.
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="lbl">M5 Pro Memory Tiers (STREAM)</div>
+      <div class="val">1,063 &rarr; 516 &rarr; 268 GB/s</div>
+      <div class="sub">L2 (4 MB) &rarr; SLC plateau (20 MB) &rarr; 24 MB cliff &rarr; LPDDR5X DRAM (128 MB)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Metal 4.1 Win Zone (M=8..64)</div>
+      <div class="val">21.92 TFLOPS (+36%)</div>
+      <div class="sub">M=64 4608&times;4608: beats MLX MXFP4 (15.69 TF) &amp; ggml (12.87 TF); MaxErr = 0.0</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">ggml-metal NAX Dispatch Gap</div>
+      <div class="val">2.20x &ndash; 2.37x at M=16..32</div>
+      <div class="sub">Stays on mul_mv_mma until M&ge;64; Tensor OFF drops M=256 by 3.39x (7.2 TF)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Active GPU Die Escalation</div>
+      <div class="val">4.5 W &rarr; 55.1 W (12.2x)</div>
+      <div class="sub">M=1 M4.1 pays 2.15x power tax (44.1 W vs 20.5 W MLX); M=64 cuts J/tok 22.5x</div>
+    </div>
+  </div>
+
+  <!-- Interactive Chart 1: 4-Stack Roofline -->
+  <div class="card">
+    <div class="card-head">
+      <h2>1. Four-Stack Cold-DRAM Roofline: Metal 4.1 vs. MLX 0.32.5 vs. ggml-metal 1.2.0</h2>
+      <div class="tabs">
+        <button class="btn active" onclick="setRoofMode('4608', this)">4608 &times; 4608 (TFLOPS)</button>
+        <button class="btn" onclick="setRoofMode('8192', this)">8192 &times; 8192 (TFLOPS)</button>
+        <button class="btn" onclick="setRoofMode('ratio', this)">M4.1 MXFP4 Speedup vs. SOTA</button>
       </div>
     </div>
-    <div style="display: flex; align-items: center; gap: 8px;">
-      <a href="https://github.com/FortOnwe/MetalSlice" target="_blank" class="repo-badge">
-        <span>GitHub: FortOnwe/MetalSlice</span>
-      </a>
-      <button id="theme-toggle-btn" class="segmented-btn" style="border: 1px solid var(--stroke-default); padding: 6px 12px;">
-        🌙 Theme
-      </button>
+    <p class="card-desc">32-deep Cold-DRAM weight ring pools (&ge;344 MB 4-bit). Metal 4.1 MultiPlane leads <strong>M=8..64</strong> (+14% to +40% vs MLX, up to 2.37x vs ggml), trails at M=1..2 decode, and yields to MLX on 4-bit M=128..256 prefill while leading FP16 at 29.59 TFLOPS.</p>
+    <div class="canvas-box"><canvas id="cRoof" width="1120" height="460"></canvas></div>
+  </div>
+
+  <!-- Interactive Chart 2: M5 Pro STREAM Hierarchy -->
+  <div class="card">
+    <div class="card-head">
+      <h2>2. Calibrated M5 Pro Memory Hierarchy (Coalesced Metal STREAM)</h2>
+    </div>
+    <p class="card-desc">Chunk-per-threadgroup contiguous <code>float4</code> traversal across 0.25 MB to 128 MB working sets. Resolves L2 (4 MB), SLC (8&ndash;20 MB plateau), crisp 24 MB eviction cliff, and Cold LPDDR5X DRAM (268&ndash;282 GB/s, up to 91.7% of 307.2 GB/s bus).</p>
+    <div class="canvas-box"><canvas id="cStream" width="1120" height="390"></canvas></div>
+  </div>
+
+  <!-- Interactive Chart 3: Active GPU Power & Token Amortization -->
+  <div class="card">
+    <div class="card-head">
+      <h2>3. Gross Active GPU Die Power (act_gpu_w), CLPC Clocks &amp; Token Energy</h2>
+      <div class="tabs">
+        <button class="btn active" onclick="setPwrMode('watts', this)">Active GPU Power (W) &amp; Clock</button>
+        <button class="btn" onclick="setPwrMode('jtok', this)">Active GPU J / 1k Tokens (Log Scale)</button>
+      </div>
+    </div>
+    <p class="card-desc">Tightly repeatable dedicated GPU rail across 3 randomized trials (SD &lt; 0.7 W on active 4-bit/M4.1 runs). Shows 12.2x GPU power scaling across M5 Pro&rsquo;s 13 PMGR OPPs (338&ndash;1,620 MHz, 610&ndash;1,050 mV).</p>
+    <div class="canvas-box"><canvas id="cPwr" width="1120" height="450"></canvas></div>
+  </div>
+
+  <!-- Interactive Chart 4: Historical SIMD Starvation Ablation -->
+  <div class="card">
+    <div class="card-head">
+      <h2>4. Historical SIMD Ablation: Eliminating G &ge; 128 Lane Starvation</h2>
+      <div class="tabs">
+        <button class="btn active" onclick="setSimdMode('slc', this)">Warm SLC (10.8 MB)</button>
+        <button class="btn" onclick="setSimdMode('dram', this)">Cold DRAM (344 MB)</button>
+      </div>
+    </div>
+    <p class="card-desc">Legacy 1-thread-per-group kernels starved SIMD lanes when K/G &lt; 128 (crashing to 759 GFLOPS at G=256). 128B coalesced SIMDgroup loads (<code>C1Tpl</code> / <code>C4Tpl</code>) eliminate starvation and reach a flat 987&ndash;1,015 GFLOPS Cold-DRAM plateau.</p>
+    <div class="canvas-box"><canvas id="cSimd" width="1120" height="360"></canvas></div>
+  </div>
+
+  <!-- Summary Data Table -->
+  <div class="card">
+    <div class="card-head">
+      <h2>5. Verified 4608 &times; 4608 Cold-DRAM Cross-Stack Summary Table</h2>
+    </div>
+    <div class="scroll-x">
+      <table>
+        <thead>
+          <tr>
+            <th>Batch M</th>
+            <th>M4.1 MXFP4</th>
+            <th>M4.1 INT4+UE8M0</th>
+            <th>MLX MXFP4-G32</th>
+            <th>MLX Aff-INT4-G128</th>
+            <th>ggml MXFP4 (Tensor ON)</th>
+            <th>ggml Q4_0 (Tensor ON)</th>
+            <th>ggml MXFP4 (Tensor OFF)</th>
+            <th>M4.1 FP16</th>
+          </tr>
+        </thead>
+        <tbody id="tblBody"></tbody>
+      </table>
     </div>
   </div>
 
-  <!-- Hardware Banner (Verified Specs Only) -->
-  <div class="spec-banner">
-    <span class="spec-dot"></span>
-    <strong>Hardware Testbed:</strong> Apple M5 Pro (18 CPU cores, 48 GB Unified LPDDR5X) &bull; macOS 27.0.1 &bull; Metal Compute Shaders
-  </div>
-
-  <!-- Primary Experiment Selector Tabs -->
-  <div class="main-tabs" role="tablist">
-    <button class="main-tab-btn is-active" data-experiment="granularity">1. Group Granularity &amp; SIMD Starvation</button>
-    <button class="main-tab-btn" data-experiment="slc">2. SLC Evasion &amp; Memory Boundary</button>
-    <button class="main-tab-btn" data-experiment="pareto">3. DVFS Energy &amp; Throughput Pareto</button>
-  </div>
-
-  <!-- Dynamic Metric KPI Cards -->
-  <div class="metrics-grid" id="kpi-deck"></div>
-
-  <!-- Chart Viewport Card -->
-  <div class="chart-container-card">
-    <div class="control-deck">
-      <div class="segmented-controls" id="subview-controls" role="tablist"></div>
-      <div id="chart-legend" class="lumi-chart-legend" style="display: flex; gap: 12px; align-items: center; font-size: 12px; font-family: var(--ff-mono);"></div>
-    </div>
-
-    <div class="chart-viewport" id="chart-zone">
-      <canvas id="benchmarkChart"></canvas>
-    </div>
-
-    <div class="insight-callout" id="insight-text"></div>
-  </div>
-
-  <!-- Microarchitecture Note -->
-  <div class="architecture-box">
-    <div style="font-weight: 600; color: var(--on-surface);">Microarchitectural Discovery: Coalesced SIMDgroup Execution</div>
-    <div>
-      MetalSlice refactors Apple Silicon SIMD execution from legacy thread-strided assignment into 
-      cooperative SIMDgroups where 32 execution lanes collectively stream 
-      <span class="code-pill">32 lanes &times; 8 INT4 weights = 128 bytes</span> (1 exact Apple Silicon cache line per step). 
-      This eliminates the legacy <span class="code-pill">G &ge; 128</span> SIMD lane starvation collapse,
-      where <span class="code-pill">num_groups = K/G &lt; 128</span> left 72%&ndash;86% of SIMD lanes idle.
-    </div>
-  </div>
-
-  <!-- Footer -->
-  <div class="footer-bar">
-    <div>MetalSlice Systems Benchmark &bull; Fortune N. Onwe (FortOnwe)</div>
-    <div>Hardware-isolated with 32-buffer Cold DRAM Ring Pool &bull; Sub-microsecond Metal Timestamps</div>
-  </div>
+  <footer>
+    MetalSlice v2.0 &bull; Fortune N. Onwe &bull;
+    <a href="https://github.com/FortOnwe/MetalSlice">Source &amp; Reproducible Probes on GitHub</a>
+  </footer>
 </div>
 
+<div id="tip" class="tooltip"></div>
+
 <script>
-  // EXACT MEASURED DATA FROM CSVs
-  const DATA_GRANULARITY = [
-  {
-    "label": "G=16",
-    "g": 16,
-    "pot": true,
-    "warm_c4": 1403.4,
-    "warm_c1": 1470.0,
-    "cold_dram": 838.3,
-    "legacy": 811.0,
-    "gemv": null,
-    "gemv_sd": null,
-    "energy": null,
-    "energy_sd": null
-  },
-  {
-    "label": "G=24",
-    "g": 24,
-    "pot": false,
-    "warm_c4": 1428.9,
-    "warm_c1": 1400.3,
-    "cold_dram": 905.7,
-    "legacy": 882.4,
-    "gemv": null,
-    "gemv_sd": null,
-    "energy": null,
-    "energy_sd": null
-  },
-  {
-    "label": "G=32",
-    "g": 32,
-    "pot": true,
-    "warm_c4": 1437.2,
-    "warm_c1": 1454.8,
-    "cold_dram": 954.4,
-    "legacy": 934.2,
-    "gemv": 19369.2,
-    "gemv_sd": 71.7,
-    "energy": 1.2859,
-    "energy_sd": 0.0644
-  },
-  {
-    "label": "G=48",
-    "g": 48,
-    "pot": false,
-    "warm_c4": 1505.7,
-    "warm_c1": 1431.3,
-    "cold_dram": 970.0,
-    "legacy": 961.6,
-    "gemv": 19887.2,
-    "gemv_sd": 57.0,
-    "energy": 1.3253,
-    "energy_sd": 0.0357
-  },
-  {
-    "label": "G=64",
-    "g": 64,
-    "pot": true,
-    "warm_c4": 1489.6,
-    "warm_c1": 1480.8,
-    "cold_dram": 986.8,
-    "legacy": 971.2,
-    "gemv": 20235.1,
-    "gemv_sd": 82.1,
-    "energy": 1.2827,
-    "energy_sd": 0.0382
-  },
-  {
-    "label": "G=72",
-    "g": 72,
-    "pot": false,
-    "warm_c4": 1517.6,
-    "warm_c1": 1422.4,
-    "cold_dram": 1007.4,
-    "legacy": 970.9,
-    "gemv": 20367.1,
-    "gemv_sd": 99.6,
-    "energy": 1.2937,
-    "energy_sd": 0.0266
-  },
-  {
-    "label": "G=96",
-    "g": 96,
-    "pot": false,
-    "warm_c4": 1472.7,
-    "warm_c1": 1396.8,
-    "cold_dram": 1012.4,
-    "legacy": 951.9,
-    "gemv": 20560.9,
-    "gemv_sd": 61.7,
-    "energy": 1.3152,
-    "energy_sd": 0.0457
-  },
-  {
-    "label": "G=128",
-    "g": 128,
-    "pot": true,
-    "warm_c4": 1484.9,
-    "warm_c1": 1436.1,
-    "cold_dram": 1002.1,
-    "legacy": 857.0,
-    "gemv": 20676.3,
-    "gemv_sd": 66.2,
-    "energy": 1.2814,
-    "energy_sd": 0.037
-  },
-  {
-    "label": "G=256",
-    "g": 256,
-    "pot": true,
-    "warm_c4": 1550.3,
-    "warm_c1": 1474.0,
-    "cold_dram": 1014.6,
-    "legacy": 758.5,
-    "gemv": 20839.5,
-    "gemv_sd": 97.3,
-    "energy": 1.2623,
-    "energy_sd": 0.0469
-  }
-];
-  const DATA_SLC = [
-  {
-    "ring": 1,
-    "mb": 10.76,
-    "us": 28.9,
-    "bw": 391.0,
-    "gflops": 1469.5,
-    "regime": "Warm SLC Hit"
-  },
-  {
-    "ring": 2,
-    "mb": 21.52,
-    "us": 31.63,
-    "bw": 357.2,
-    "gflops": 1342.5,
-    "regime": "Warm SLC Hit"
-  },
-  {
-    "ring": 4,
-    "mb": 43.03,
-    "us": 42.19,
-    "bw": 267.8,
-    "gflops": 1006.5,
-    "regime": "SLC Eviction Cliff"
-  },
-  {
-    "ring": 6,
-    "mb": 64.55,
-    "us": 42.37,
-    "bw": 266.7,
-    "gflops": 1002.3,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 8,
-    "mb": 86.06,
-    "us": 42.58,
-    "bw": 265.3,
-    "gflops": 997.3,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 12,
-    "mb": 129.09,
-    "us": 42.48,
-    "bw": 266.0,
-    "gflops": 999.6,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 16,
-    "mb": 172.12,
-    "us": 42.54,
-    "bw": 265.6,
-    "gflops": 998.3,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 24,
-    "mb": 258.19,
-    "us": 42.86,
-    "bw": 263.6,
-    "gflops": 990.9,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 32,
-    "mb": 344.25,
-    "us": 43.3,
-    "bw": 260.9,
-    "gflops": 980.8,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 48,
-    "mb": 516.38,
-    "us": 42.8,
-    "bw": 264.0,
-    "gflops": 992.3,
-    "regime": "Cold DRAM Bus"
-  },
-  {
-    "ring": 64,
-    "mb": 688.5,
-    "us": 43.57,
-    "bw": 259.3,
-    "gflops": 974.8,
-    "regime": "Cold DRAM Bus"
-  }
-];
-  const DATA_PARETO = [
-  {
-    "label": "FP32",
-    "precision": "fp32",
-    "group_size": 0,
-    "gemv": 3159.3,
-    "gemv_sd": 28.1,
-    "energy": 2.2622,
-    "energy_sd": 0.23,
-    "power": 11.23,
-    "power_sd": 2.38,
-    "temp": 56.9,
-    "type": "Baseline"
-  },
-  {
-    "label": "FP16",
-    "precision": "fp16",
-    "group_size": 0,
-    "gemv": 6188.7,
-    "gemv_sd": 45.3,
-    "energy": 1.1564,
-    "energy_sd": 0.0573,
-    "power": 10.74,
-    "power_sd": 2.34,
-    "temp": 55.2,
-    "type": "Lowest Energy"
-  },
-  {
-    "label": "INT8-G64",
-    "precision": "int8",
-    "group_size": 64,
-    "gemv": 11275.5,
-    "gemv_sd": 92.5,
-    "energy": 1.5982,
-    "energy_sd": 0.0452,
-    "power": 22.39,
-    "power_sd": 2.28,
-    "temp": 59.0,
-    "type": "INT8 Boost"
-  },
-  {
-    "label": "INT4-G32",
-    "precision": "int4",
-    "group_size": 32,
-    "gemv": 19369.2,
-    "gemv_sd": 71.7,
-    "energy": 1.2859,
-    "energy_sd": 0.0644,
-    "power": 29.75,
-    "power_sd": 1.5,
-    "temp": 61.5,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G48",
-    "precision": "int4",
-    "group_size": 48,
-    "gemv": 19887.2,
-    "gemv_sd": 57.0,
-    "energy": 1.3253,
-    "energy_sd": 0.0357,
-    "power": 30.17,
-    "power_sd": 2.23,
-    "temp": 61.2,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G64",
-    "precision": "int4",
-    "group_size": 64,
-    "gemv": 20235.1,
-    "gemv_sd": 82.1,
-    "energy": 1.2827,
-    "energy_sd": 0.0382,
-    "power": 30.84,
-    "power_sd": 2.32,
-    "temp": 62.2,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G72",
-    "precision": "int4",
-    "group_size": 72,
-    "gemv": 20367.1,
-    "gemv_sd": 99.6,
-    "energy": 1.2937,
-    "energy_sd": 0.0266,
-    "power": 31.24,
-    "power_sd": 2.74,
-    "temp": 61.6,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G96",
-    "precision": "int4",
-    "group_size": 96,
-    "gemv": 20560.9,
-    "gemv_sd": 61.7,
-    "energy": 1.3152,
-    "energy_sd": 0.0457,
-    "power": 30.83,
-    "power_sd": 2.08,
-    "temp": 60.4,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G128",
-    "precision": "int4",
-    "group_size": 128,
-    "gemv": 20676.3,
-    "gemv_sd": 66.2,
-    "energy": 1.2814,
-    "energy_sd": 0.037,
-    "power": 30.5,
-    "power_sd": 2.54,
-    "temp": 61.5,
-    "type": "INT4 Frontier"
-  },
-  {
-    "label": "INT4-G256",
-    "precision": "int4",
-    "group_size": 256,
-    "gemv": 20839.5,
-    "gemv_sd": 97.3,
-    "energy": 1.2623,
-    "energy_sd": 0.0469,
-    "power": 31.24,
-    "power_sd": 2.84,
-    "temp": 61.9,
-    "type": "INT4 Frontier"
-  }
+const M_VALS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+
+const ROOF_4608 = {
+  "M4.1 MXFP4": [0.836, 1.668, 3.298, 6.242, 11.972, 14.839, 21.355, 23.229, 23.607],
+  "M4.1 INT4+UE8M0": [0.842, 1.629, 3.336, 6.273, 12.033, 15.561, 21.920, 23.734, 24.136],
+  "M4.1 FP16": [0.215, 0.431, 0.870, 1.705, 3.460, 6.259, 13.023, 21.918, 29.590],
+  "MLX MXFP4": [0.905, 1.803, 3.079, 5.290, 10.504, 11.475, 15.695, 26.236, 28.459],
+  "MLX Aff-INT4-G128": [0.884, 1.771, 3.383, 5.929, 11.371, 11.735, 17.147, 27.442, 29.552],
+  "ggml MXFP4 (ON)": [0.994, 1.634, 2.398, 5.625, 5.446, 6.727, 12.873, 23.323, 23.600],
+  "ggml Q4_0 (ON)": [0.940, 1.359, 3.117, 5.604, 5.707, 6.892, 13.118, 23.940, 24.604],
+  "ggml MXFP4 (OFF)": [0.985, 1.615, 2.400, 5.656, 5.411, 6.994, 7.075, 7.162, 7.189],
+  "SIMD INT4-G128": [0.728, 1.189, 1.364, 1.574, 1.619, 1.643, 1.738, null, null]
+};
+
+const LAT_4608 = {
+  "M4.1 MXFP4": [50.82, 50.92, 51.50, 54.43, 56.76, 91.58, 127.27, 234.01, 460.53],
+  "M4.1 INT4+UE8M0": [50.42, 52.13, 50.92, 54.16, 56.47, 87.33, 124.00, 229.03, 450.44],
+  "MLX MXFP4": [46.93, 47.12, 55.16, 64.22, 64.69, 118.42, 173.17, 207.19, 382.01],
+  "MLX Aff-INT4-G128": [48.04, 47.96, 50.21, 57.30, 59.76, 115.80, 158.51, 198.08, 367.89],
+  "ggml MXFP4 (ON)": [42.71, 51.98, 70.83, 60.40, 124.77, 202.03, 211.13, 233.07, 460.66],
+  "ggml Q4_0 (ON)": [45.19, 62.51, 54.49, 60.62, 119.07, 197.17, 207.18, 227.06, 441.87],
+  "ggml MXFP4 (OFF)": [43.13, 52.58, 70.79, 60.06, 125.58, 194.29, 384.15, 759.02, 1512.36],
+  "M4.1 FP16": [197.19, 197.09, 195.26, 199.20, 196.37, 217.12, 208.70, 248.01, 367.41]
+};
+
+const ROOF_8192 = {
+  "M4.1 MXFP4": [0.800, 1.613, 3.174, 5.428, 7.849, 15.441, 19.092, 23.347, 23.711],
+  "M4.1 INT4+UE8M0": [0.802, 1.612, 3.135, 4.548, 8.276, 16.133, 19.591, 23.819, 24.309],
+  "M4.1 FP16": [0.215, 0.436, 0.860, 1.696, 3.390, 5.867, 12.670, 20.381, 27.397],
+  "MLX MXFP4": [1.047, 2.084, 3.239, 4.708, 8.208, 16.557, 25.154, 29.259, 30.011],
+  "MLX Aff-INT4-G128": [1.042, 2.033, 3.888, 7.160, 12.649, 18.336, 25.870, 30.502, 31.541],
+  "ggml MXFP4 (ON)": [0.987, 1.708, 2.582, 5.762, 5.878, 6.817, 13.101, 23.410, 23.837],
+  "ggml Q4_0 (ON)": [0.958, 1.577, 3.281, 6.049, 7.025, 6.901, 13.525, 24.035, 24.776],
+  "ggml MXFP4 (OFF)": [1.009, 1.618, 2.831, 5.658, 5.782, 7.007, 7.076, 7.124, 7.025],
+  "SIMD INT4-G128": [0.713, 1.153, 1.441, 1.645, 1.720, 1.748, 1.755, null, null]
+};
+
+const SERIES_STYLE = {
+  "M4.1 MXFP4": { c: "#0072B2", w: 3.0, d: [] },
+  "M4.1 INT4+UE8M0": { c: "#0284c7", w: 2.2, d: [4,3] },
+  "M4.1 FP16": { c: "#38bdf8", w: 2.2, d: [6,3] },
+  "MLX MXFP4": { c: "#D55E00", w: 2.8, d: [] },
+  "MLX Aff-INT4-G128": { c: "#d97706", w: 2.2, d: [6,3] },
+  "ggml MXFP4 (ON)": { c: "#009E73", w: 2.6, d: [] },
+  "ggml MXFP4 (OFF)": { c: "#CC79A7", w: 2.2, d: [3,3] },
+  "SIMD INT4-G128": { c: "#64748b", w: 2.0, d: [7,4] }
+};
+
+const STREAM_DATA = [
+  { mb: 0.25, read: 72.52, copy: 119.25 }, { mb: 0.5, read: 215.91, copy: 293.83 },
+  { mb: 1, read: 467.15, copy: 542.02 }, { mb: 2, read: 719.67, copy: 767.37 },
+  { mb: 4, read: 956.28, copy: 1063.11 }, { mb: 8, read: 489.25, copy: 482.87 },
+  { mb: 12, read: 504.31, copy: 496.97 }, { mb: 16, read: 511.65, copy: 504.80 },
+  { mb: 20, read: 516.14, copy: 505.67 }, { mb: 22, read: 492.24, copy: 454.14 },
+  { mb: 24, read: 430.15, copy: 419.15 }, { mb: 26, read: 392.09, copy: 354.08 },
+  { mb: 28, read: 345.84, copy: 336.07 }, { mb: 32, read: 316.67, copy: 296.33 },
+  { mb: 40, read: 289.05, copy: 274.19 }, { mb: 48, read: 299.46, copy: 270.00 },
+  { mb: 64, read: 296.91, copy: 272.59 }, { mb: 96, read: 281.86, copy: 268.01 },
+  { mb: 128, read: 267.86, copy: 269.00 }
 ];
 
-  let chart = null;
-  const state = {
-    experiment: 'granularity',
-    subview: 'all',
-    hoverIndex: 8
+const PWR_DATA = [
+  { name: "MLX FP16 M=1", w: 4.50, sd: 0.46, mhz: 1186, jtok: 0.851, c: "#D55E00" },
+  { name: "STREAM Read 128MB", w: 4.93, sd: 1.07, mhz: 1102, jtok: 3.558, c: "#64748b" },
+  { name: "MetalSlice FP32 M=1", w: 7.38, sd: 3.22, mhz: 1417, jtok: 2.782, c: "#64748b" },
+  { name: "MetalSlice FP16 M=1", w: 7.70, sd: 0.58, mhz: 1437, jtok: 1.769, c: "#64748b" },
+  { name: "M4.1 FP16 M=1", w: 9.69, sd: 0.69, mhz: 1588, jtok: 2.119, c: "#0284c7" },
+  { name: "MLX FP16 M=16", w: 13.29, sd: 1.89, mhz: 1469, jtok: 0.156, c: "#D55E00" },
+  { name: "MetalSlice INT8 M=1", w: 16.60, sd: 0.44, mhz: 1612, jtok: 2.470, c: "#64748b" },
+  { name: "MLX MXFP4 M=1", w: 20.54, sd: 0.29, mhz: 1617, jtok: 1.134, c: "#D55E00" },
+  { name: "MetalSlice INT4-Sym M=1", w: 21.05, sd: 0.32, mhz: 1618, jtok: 1.974, c: "#64748b" },
+  { name: "M4.1 FP16 M=64", w: 21.38, sd: 0.62, mhz: 1602, jtok: 0.080, c: "#0284c7" },
+  { name: "MetalSlice INT4-Aff M=1", w: 24.60, sd: 0.65, mhz: 1619, jtok: 2.259, c: "#64748b" },
+  { name: "MLX MXFP4 M=16", w: 34.04, sd: 0.56, mhz: 1619, jtok: 0.155, c: "#D55E00" },
+  { name: "M4.1 INT4+UE8M0 M=1", w: 43.23, sd: 0.20, mhz: 1619, jtok: 2.659, c: "#0072B2" },
+  { name: "M4.1 MXFP4 M=1", w: 44.14, sd: 0.17, mhz: 1619, jtok: 2.761, c: "#0072B2" },
+  { name: "M4.1 MXFP4 M=16", w: 44.54, sd: 0.93, mhz: 1620, jtok: 0.177, c: "#0072B2" },
+  { name: "M4.1 INT4+UE8M0 M=64", w: 54.34, sd: 0.65, mhz: 1619, jtok: 0.119, c: "#0072B2" },
+  { name: "M4.1 MXFP4 M=64", w: 55.08, sd: 0.51, mhz: 1619, jtok: 0.123, c: "#0072B2" }
+];
+
+const SIMD_G = [16, 24, 32, 48, 64, 72, 96, 128, 256];
+const SIMD_SLC = {
+  "Legacy Strided": [1277.1, 1322.3, 1215.4, 1342.6, 1139.9, 1341.8, 1087.1, 952.3, 813.1],
+  "C1Dyn (Runtime G)": [1041.3, 1070.7, 1049.0, 1071.0, 1048.1, 1054.8, 1074.1, 1060.8, 1039.6],
+  "C1Tpl (<G>)": [1401.3, 1429.0, 1449.2, 1433.2, 1441.0, 1396.8, 1433.9, 1460.9, 1431.8],
+  "C4Tpl (<G>, 4-Row)": [1344.0, 1466.4, 1424.7, 1509.1, 1488.0, 1498.1, 1524.3, 1532.9, 1491.9]
+};
+const SIMD_DRAM = {
+  "Legacy Strided": [811.0, 882.4, 934.2, 961.6, 971.2, 970.9, 951.9, 857.0, 758.5],
+  "C1Dyn (Runtime G)": [844.7, 883.9, 919.9, 927.5, 943.6, 957.3, 969.0, 949.2, 991.5],
+  "C1Tpl (<G>)": [838.3, 905.7, 954.4, 970.0, 986.8, 1007.4, 1012.4, 1002.1, 1014.6],
+  "C4Tpl (<G>, 4-Row)": [808.0, 872.2, 904.8, 920.9, 927.7, 955.2, 923.4, 951.2, 981.0]
+};
+
+let roofMode = "4608", pwrMode = "watts", simdMode = "slc";
+const tip = document.getElementById("tip");
+const hitTargets = new Map();
+
+function showTip(e, html) {
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  tip.style.left = Math.min(window.innerWidth - 260, e.clientX + 14) + "px";
+  tip.style.top = Math.max(10, e.clientY - 12) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+function wireHover(canvasId) {
+  const cv = document.getElementById(canvasId);
+  cv.onmousemove = (e) => {
+    const rect = cv.getBoundingClientRect();
+    const sx = (e.clientX - rect.left) * (cv.width / rect.width);
+    const sy = (e.clientY - rect.top) * (cv.height / rect.height);
+    const pts = hitTargets.get(canvasId) || [];
+    let best = null, bestD = 18;
+    for (const p of pts) {
+      const d = p.rect ? (sx >= p.x0 && sx <= p.x1 && sy >= p.y0 && sy <= p.y1 ? 0 : 999) : Math.hypot(sx - p.x, sy - p.y);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    if (best) showTip(e, best.html); else hideTip();
   };
+  cv.onmouseleave = hideTip;
+}
 
-  function getLumiTokens() {
-    const cs = getComputedStyle(document.documentElement);
-    const getVal = (prop, fallback) => cs.getPropertyValue(prop).trim() || fallback;
-    return {
-      fontFamily: getVal('--ff-sans', "'Google Sans Flex', -apple-system, sans-serif"),
-      monoFamily: getVal('--ff-mono', "'Google Sans Code', monospace"),
-      textColor: getVal('--on-surface', '#000000'),
-      deEmphasisColor: getVal('--on-surface-variant', 'rgba(0,0,0,0.60)'),
-      gridColor: getVal('--stroke-default', 'rgba(0,0,0,0.08)'),
-      surfaceColor: getVal('--surface-bright', '#ffffff'),
-      chart1: getVal('--chart-1', '#2575fc'),
-      chart3: getVal('--chart-3', '#228a49'),
-      chart10: getVal('--chart-10', '#c84288'),
-      errorColor: getVal('--error', '#de2d29'),
-      primaryColor: getVal('--primary', '#3186ff'),
-      purpleColor: '#7c3aed',
-      tealColor: '#0d9488',
-      alpha: function(c, a) {
-        c = ('' + c).trim();
-        if (c.charAt(0) === '#') {
-          var h = c.slice(1);
-          if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
-          return 'rgba(' + parseInt(h.slice(0,2),16) + ',' + parseInt(h.slice(2,4),16) + ',' + parseInt(h.slice(4,6),16) + ',' + a + ')';
-        }
-        return c;
-      }
-    };
-  }
+function drawRoof() {
+  const cv = document.getElementById("cRoof");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const x0 = 68, y0 = 46, x1 = W - 26, y1 = H - 52;
+  const pw = x1 - x0, ph = y1 - y0;
+  const hits = [];
 
-  function renderSubviews() {
-    const c = document.getElementById('subview-controls');
-    if (!c) return;
-    let buttons = [];
+  if (roofMode === "ratio") {
+    const m4 = ROOF_4608["M4.1 MXFP4"], mlx = ROOF_4608["MLX MXFP4"], gg = ROOF_4608["ggml MXFP4 (ON)"];
+    const rMlx = M_VALS.map((_, i) => m4[i] / mlx[i]);
+    const rGg = M_VALS.map((_, i) => m4[i] / gg[i]);
+    const ymax = 2.5;
+    const sx = i => x0 + 30 + (i / (M_VALS.length - 1)) * (pw - 60);
+    const sy = v => y1 - (v / ymax) * ph;
 
-    if (state.experiment === 'granularity') {
-      buttons = [
-        { id: 'all', label: 'All Regimes (Warm SLC vs. Cold DRAM)' },
-        { id: 'collapse', label: 'SIMD Starvation Collapse (G ≥ 128)' },
-        { id: 'throughput', label: 'Sustained GEMV/s (Measured N=5)' }
-      ];
-    } else if (state.experiment === 'slc') {
-      buttons = [
-        { id: 'bw', label: 'Effective Bandwidth (GB/s)' },
-        { id: 'latency', label: 'Kernel Latency (µs)' }
-      ];
-    } else if (state.experiment === 'pareto') {
-      buttons = [
-        { id: 'scatter', label: '2D Pareto Scatter (J/1k vs. GEMV/s)' },
-        { id: 'power', label: 'GPU Active Power (Watts)' }
-      ];
-    }
+    // 1.0x parity line
+    ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+    [0.5, 1.0, 1.5, 2.0, 2.5].forEach(v => {
+      const yy = sy(v);
+      ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x1, yy); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(v.toFixed(1) + "x", x0 - 8, yy + 4);
+    });
+    ctx.setLineDash([6,4]); ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(x0, sy(1.0)); ctx.lineTo(x1, sy(1.0)); ctx.stroke();
+    ctx.setLineDash([]);
 
-    c.innerHTML = buttons.map(b => `
-      <button class="segmented-btn ${b.id === state.subview ? 'is-active' : ''}" data-subview="${b.id}">
-        ${b.label}
-      </button>
-    `).join('');
-
-    c.querySelectorAll('.segmented-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        c.querySelectorAll('.segmented-btn').forEach(x => x.classList.remove('is-active'));
-        btn.classList.add('is-active');
-        state.subview = btn.dataset.subview;
-        updateChart();
+    const lines = [
+      { lbl: "M4.1 MXFP4 / MLX MXFP4", arr: rMlx, c: "#D55E00" },
+      { lbl: "M4.1 MXFP4 / ggml MXFP4 (Tensor ON)", arr: rGg, c: "#009E73" }
+    ];
+    lines.forEach((L, li) => {
+      ctx.strokeStyle = L.c; ctx.lineWidth = 3; ctx.beginPath();
+      L.arr.forEach((v, i) => i === 0 ? ctx.moveTo(sx(i), sy(v)) : ctx.lineTo(sx(i), sy(v)));
+      ctx.stroke();
+      L.arr.forEach((v, i) => {
+        ctx.fillStyle = L.c; ctx.beginPath(); ctx.arc(sx(i), sy(v), 4.5, 0, Math.PI * 2); ctx.fill();
+        hits.push({ x: sx(i), y: sy(v), html: `<strong>${L.lbl}</strong><br>M=${M_VALS[i]}: <b>${v.toFixed(2)}x</b>` });
       });
+      ctx.fillStyle = L.c; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(L.lbl, x0 + 16 + li * 280, 24);
     });
-  }
+    M_VALS.forEach((m, i) => {
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("M=" + m, sx(i), y1 + 20);
+    });
+  } else {
+    const src = roofMode === "4608" ? ROOF_4608 : ROOF_8192;
+    const ymax = 34;
+    const sx = i => x0 + 28 + (i / (M_VALS.length - 1)) * (pw - 56);
+    const sy = v => y1 - (v / ymax) * ph;
 
-  function updateKPIs() {
-    const deck = document.getElementById('kpi-deck');
-    const insight = document.getElementById('insight-text');
-    if (!deck || !insight) return;
+    // Win zone highlight
+    ctx.fillStyle = "rgba(0,114,178,0.06)";
+    ctx.fillRect(sx(3) - 14, y0, sx(6) - sx(3) + 28, ph);
+    ctx.fillStyle = "#0072B2"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("M4.1 Win Zone (M=8..64)", 0.5 * (sx(3) + sx(6)), y0 + 18);
 
-    if (state.experiment === 'granularity') {
-      const rec = DATA_GRANULARITY[state.hoverIndex] || DATA_GRANULARITY[8];
-      const dropPct = (((rec.cold_dram - rec.legacy) / rec.cold_dram) * 100).toFixed(1);
-
-      deck.innerHTML = `
-        <div class="metric-card">
-          <span class="metric-label">Warm SLC C4Tpl (${rec.label})</span>
-          <span class="metric-value">${rec.warm_c4} GFLOPS</span>
-          <span class="metric-subtext" style="color: var(--positive, #008052);">C1Tpl: ${rec.warm_c1} GFLOPS (N=20 reps)</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Cold DRAM Coalesced (${rec.label})</span>
-          <span class="metric-value">${rec.cold_dram} GFLOPS</span>
-          <span class="metric-subtext" style="color: var(--primary, #3186ff);">MetalSlice C1Tpl Flat Plateau</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Legacy Strided (${rec.label})</span>
-          <span class="metric-value">${rec.legacy} GFLOPS</span>
-          <span class="metric-subtext" style="color: ${rec.g >= 128 ? 'var(--error, #de2d29)' : 'var(--on-surface-variant)'};">
-            ${rec.g >= 128 ? '-' + dropPct + '% Lane Starvation' : 'Near-parity at small G'}
-          </span>
-        </div>
-      `;
-
-      if (rec.g >= 128) {
-        insight.innerHTML = `<span class="insight-highlight">At ${rec.label}:</span> Legacy thread-strided kernel collapses by <span class="insight-highlight">-${dropPct}%</span> (${rec.legacy} GFLOPS) because only ${4608 / rec.g} quantization groups exist (<code>num_groups = K/G</code>), leaving 72%&ndash;86% of SIMD lanes idle. MetalSlice coalesced loads stream 128 bytes per SIMD step, keeping all 32 lanes 100% utilized (${rec.cold_dram} GFLOPS).`;
-      } else if (rec.pot) {
-        insight.innerHTML = `<span class="insight-highlight">At ${rec.label} (Power-of-Two):</span> Warm SLC averages <span class="insight-highlight">${rec.warm_c4} GFLOPS</span> (C4Tpl) and ${rec.warm_c1} GFLOPS (C1Tpl). In Cold DRAM, LPDDR5X latency completely dominates integer division, yielding a flat roofline plateau across G in {64..256} (${rec.cold_dram} GFLOPS).`;
-      } else {
-        insight.innerHTML = `<span class="insight-highlight">At ${rec.label} (Non-Power-of-Two):</span> In Warm SLC, G=72 achieves ${rec.warm_c4} GFLOPS (C4Tpl peak). In Cold DRAM, non-PoT group sizes incur zero throughput penalty (${rec.cold_dram} GFLOPS), refuting any runtime penalty on DRAM-bound workloads.`;
-      }
-    } else if (state.experiment === 'slc') {
-      const rec = DATA_SLC[state.hoverIndex] || DATA_SLC[2];
-      deck.innerHTML = `
-        <div class="metric-card">
-          <span class="metric-label">On-Die SLC Hit (Ring 1..2)</span>
-          <span class="metric-value">357.2–391.0 GB/s</span>
-          <span class="metric-subtext" style="color: var(--positive, #008052);">≤ 21.5 MB (1,342–1,469 GFLOPS)</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">SLC Eviction Boundary</span>
-          <span class="metric-value">21.5–43.0 MB</span>
-          <span class="metric-subtext" style="color: var(--error, #de2d29);">-31.5% Bandwidth Transition</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Cold DRAM Saturation (≥43 MB)</span>
-          <span class="metric-value">259.3–267.8 GB/s</span>
-          <span class="metric-subtext" style="color: var(--on-surface-variant);">Physical LPDDR5X Bus Ceiling</span>
-        </div>
-      `;
-      insight.innerHTML = `<span class="insight-highlight">System-Level Cache (SLC) Evasion:</span> Working sets ≤ 21.5 MB hit on-die SRAM at 357–391 GB/s. Crossing the 21.5–43 MB boundary forces cold DRAM fetches, settling at the physical DRAM limit (259–268 GB/s). Benchmarks must use ≥ 44 MB ring pools to avoid reporting phantom on-die SRAM speeds!`;
-    } else if (state.experiment === 'pareto') {
-      const rec = DATA_PARETO[state.hoverIndex] || DATA_PARETO[8];
-      deck.innerHTML = `
-        <div class="metric-card">
-          <span class="metric-label">FP16 Low-Power Baseline</span>
-          <span class="metric-value">1.156 ± 0.057 J</span>
-          <span class="metric-subtext" style="color: var(--positive, #008052);">6,189 ops/s @ 10.7 W active (Memory-stalled)</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Selected: ${rec.label}</span>
-          <span class="metric-value">${rec.energy.toFixed(3)} J / 1k</span>
-          <span class="metric-subtext" style="color: var(--primary, #3186ff);">${rec.gemv.toLocaleString()} ops/s @ ${rec.power} W</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Speedup vs. FP16 / FP32</span>
-          <span class="metric-value">${(rec.gemv / 6188.7).toFixed(2)}× / ${(rec.gemv / 3159.3).toFixed(2)}×</span>
-          <span class="metric-subtext" style="color: var(--positive, #008052);">${rec.label.startsWith('INT4') ? 'High ALU Instruction Rate' : 'Baseline Precision'}</span>
-        </div>
-      `;
-      insight.innerHTML = `<span class="insight-highlight">DVFS Active Compute Scaling (N=5 Randomized Trials):</span> FP16 operates in a low-power memory-stalled state (10.7 W) achieving lowest energy (1.156 J / 1k GEMV). INT4 drives the GPU into active dequantization ALU compute (30.5–31.2 W), delivering 3.3× speedup over FP16 (6.6× over FP32) at 1.26–1.33 J (44.2% lower energy than FP32). Welch's t-test: t = -4.10, p = 0.0048. Within INT4 G in {64..256}, energy differences are within noise (p ≥ 0.50).`;
-    }
-  }
-
-  function getChartConfig(t) {
-    if (state.experiment === 'granularity') {
-      const labels = DATA_GRANULARITY.map(d => d.label);
-
-      if (state.subview === 'throughput') {
-        // Filter only configs where telemetry was measured
-        const measured = DATA_GRANULARITY.filter(d => d.gemv !== null);
-        return {
-          type: 'line',
-          data: {
-            labels: measured.map(d => d.label),
-            datasets: [{
-              label: 'Measured Sustained GEMV/s (N=5, ±1 SD)',
-              data: measured.map(d => d.gemv),
-              borderColor: t.primaryColor,
-              backgroundColor: t.alpha(t.primaryColor, 0.15),
-              borderWidth: 2.5,
-              fill: true,
-              pointRadius: 6,
-              pointBackgroundColor: t.surfaceColor,
-              tension: 0.15
-            }]
-          },
-          options: {
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } },
-              y: { grid: { color: t.gridColor }, min: 18000, max: 21500, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-            }
-          }
-        };
-      }
-
-      if (state.subview === 'collapse') {
-        return {
-          type: 'line',
-          data: {
-            labels,
-            datasets: [
-              {
-                label: 'Cold DRAM Coalesced (MetalSlice C1Tpl)',
-                data: DATA_GRANULARITY.map(d => d.cold_dram),
-                borderColor: t.primaryColor,
-                borderWidth: 2.5,
-                pointRadius: 6,
-                pointBackgroundColor: t.surfaceColor,
-                tension: 0.15
-              },
-              {
-                label: 'Cold DRAM Legacy Strided (Starvation Collapse)',
-                data: DATA_GRANULARITY.map(d => d.legacy),
-                borderColor: t.errorColor,
-                borderWidth: 2.5,
-                borderDash: [5, 5],
-                pointStyle: 'rectRot',
-                pointRadius: 6,
-                pointBackgroundColor: t.surfaceColor,
-                tension: 0.15
-              }
-            ]
-          },
-          options: {
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } },
-              y: { grid: { color: t.gridColor }, min: 600, max: 1200, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-            }
-          }
-        };
-      }
-
-      // 'all'
-      return {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [
-            {
-              label: 'Warm SLC C4Tpl (N=20 Reps)',
-              data: DATA_GRANULARITY.map(d => d.warm_c4),
-              borderColor: t.purpleColor,
-              borderWidth: 2.5,
-              pointRadius: 5.5,
-              pointBackgroundColor: t.surfaceColor,
-              tension: 0.15
-            },
-            {
-              label: 'Warm SLC C1Tpl (N=20 Reps)',
-              data: DATA_GRANULARITY.map(d => d.warm_c1),
-              borderColor: t.tealColor,
-              borderWidth: 2,
-              borderDash: [3, 3],
-              pointRadius: 4.5,
-              pointBackgroundColor: t.surfaceColor,
-              tension: 0.15
-            },
-            {
-              label: 'Cold DRAM Coalesced C1Tpl',
-              data: DATA_GRANULARITY.map(d => d.cold_dram),
-              borderColor: t.primaryColor,
-              borderWidth: 2.5,
-              pointRadius: 6,
-              pointBackgroundColor: t.surfaceColor,
-              tension: 0.15
-            },
-            {
-              label: 'Cold DRAM Legacy Strided',
-              data: DATA_GRANULARITY.map(d => d.legacy),
-              borderColor: t.errorColor,
-              borderWidth: 2,
-              borderDash: [5, 5],
-              pointStyle: 'triangle',
-              pointRadius: 5,
-              pointBackgroundColor: t.surfaceColor,
-              tension: 0.15
-            }
-          ]
-        },
-        options: {
-          scales: {
-            x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } },
-            y: { grid: { color: t.gridColor }, min: 600, max: 1700, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-          }
-        }
-      };
-    }
-
-    if (state.experiment === 'slc') {
-      const labels = DATA_SLC.map(d => `${d.ring}x (${d.mb}M)`);
-      if (state.subview === 'latency') {
-        return {
-          type: 'line',
-          data: {
-            labels,
-            datasets: [{
-              label: 'GPU Execution Latency (µs)',
-              data: DATA_SLC.map(d => d.us),
-              borderColor: t.chart10,
-              backgroundColor: t.alpha(t.chart10, 0.15),
-              borderWidth: 2.5,
-              fill: true,
-              pointRadius: 5,
-              pointBackgroundColor: t.surfaceColor,
-              stepped: 'middle'
-            }]
-          },
-          options: {
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } },
-              y: { grid: { color: t.gridColor }, min: 20, max: 50, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-            }
-          }
-        };
-      }
-      return {
-        type: 'line',
-        data: {
-          labels,
-          datasets: [{
-            label: 'Effective Memory Bandwidth (GB/s)',
-            data: DATA_SLC.map(d => d.bw),
-            borderColor: t.primaryColor,
-            backgroundColor: t.alpha(t.primaryColor, 0.15),
-            borderWidth: 2.5,
-            fill: true,
-            pointRadius: 5,
-            pointBackgroundColor: t.surfaceColor,
-            stepped: 'middle'
-          }]
-        },
-        options: {
-          scales: {
-            x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } },
-            y: { grid: { color: t.gridColor }, min: 0, max: 420, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-          }
-        }
-      };
-    }
-
-    if (state.experiment === 'pareto') {
-      if (state.subview === 'power') {
-        return {
-          type: 'bar',
-          data: {
-            labels: DATA_PARETO.map(d => d.label),
-            datasets: [{
-              label: 'GPU Active Power (Watts, N=5 Mean ± SD)',
-              data: DATA_PARETO.map(d => d.power),
-              backgroundColor: DATA_PARETO.map(d => d.precision === 'fp16' ? t.chart3 : (d.precision === 'fp32' ? t.deEmphasisColor : t.primaryColor)),
-              borderRadius: 6
-            }]
-          },
-          options: {
-            scales: {
-              x: { grid: { display: false }, ticks: { font: { family: t.monoFamily, size: 11 }, color: t.deEmphasisColor } },
-              y: { grid: { color: t.gridColor }, min: 0, max: 36, ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor } }
-            }
-          }
-        };
-      }
-
-      // TRUE 2D SCATTER PLOT FOR PARETO FRONTIER!
-      const scatterPoints = DATA_PARETO.map(d => ({
-        x: d.gemv,
-        y: d.energy,
-        label: d.label,
-        power: d.power,
-        gemv_sd: d.gemv_sd,
-        energy_sd: d.energy_sd,
-        type: d.type
-      }));
-
-      return {
-        type: 'scatter',
-        data: {
-          datasets: [{
-            label: 'Pareto Frontier Points (N=5, ±1 SD)',
-            data: scatterPoints,
-            pointBackgroundColor: scatterPoints.map(p => p.type === 'Lowest Energy' ? t.chart3 : (p.type === 'Baseline' ? '#64748b' : t.primaryColor)),
-            pointBorderColor: '#ffffff',
-            pointBorderWidth: 2,
-            pointRadius: scatterPoints.map(p => p.type === 'Lowest Energy' ? 9 : 7)
-          }]
-        },
-        options: {
-          scales: {
-            x: {
-              type: 'linear',
-              position: 'bottom',
-              min: 0,
-              max: 23000,
-              title: { display: true, text: 'Sustained GEMV Throughput (ops/s) → Higher is Better', color: t.textColor, font: { family: t.fontFamily, size: 12, weight: '600' } },
-              grid: { color: t.gridColor },
-              ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor }
-            },
-            y: {
-              min: 0.0,
-              max: 2.6,
-              title: { display: true, text: 'Net Energy (J / 1k GEMV) → Lower is Better', color: t.textColor, font: { family: t.fontFamily, size: 12, weight: '600' } },
-              grid: { color: t.gridColor },
-              ticks: { font: { family: t.monoFamily, size: 12 }, color: t.deEmphasisColor }
-            }
-          }
-        }
-      };
-    }
-  }
-
-  function renderLegend(datasets) {
-    const legendEl = document.getElementById('chart-legend');
-    if (!legendEl) return;
-    if (!datasets || datasets.length <= 1) {
-      legendEl.innerHTML = '';
-      return;
-    }
-    legendEl.innerHTML = datasets.map(ds => `
-      <div style="display: flex; align-items: center; gap: 6px;">
-        <span style="display: inline-block; width: 10px; height: 10px; border-radius: 50%; background-color: ${ds.borderColor || ds.backgroundColor};"></span>
-        <span>${ds.label}</span>
-      </div>
-    `).join('');
-  }
-
-  function updateChart() {
-    if (!chart) return;
-    const t = getLumiTokens();
-    const cfg = getChartConfig(t);
-
-    chart.destroy();
-    const ctx = document.getElementById('benchmarkChart').getContext('2d');
-    chart = new Chart(ctx, {
-      type: cfg.type,
-      data: cfg.data,
-      options: Object.assign({
-        responsive: true,
-        maintainAspectRatio: false,
-        layout: { padding: { top: 10, right: 10, bottom: 5, left: 5 } },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: t.surfaceColor,
-            titleColor: t.textColor,
-            bodyColor: t.deEmphasisColor,
-            borderColor: t.gridColor,
-            borderWidth: 1,
-            cornerRadius: 8,
-            padding: 10,
-            titleFont: { family: t.monoFamily, size: 13, weight: '600' },
-            bodyFont: { family: t.monoFamily, size: 12 },
-            callbacks: {
-              title: function(items) {
-                if (!items.length) return '';
-                const idx = items[0].dataIndex;
-                if (state.experiment === 'granularity') {
-                  return DATA_GRANULARITY[idx].label;
-                }
-                if (state.experiment === 'slc') {
-                  return DATA_SLC[idx].ring + 'x (' + DATA_SLC[idx].mb + ' MB)';
-                }
-                if (state.experiment === 'pareto') {
-                  return DATA_PARETO[idx].label + ' (' + DATA_PARETO[idx].type + ')';
-                }
-                return '';
-              },
-              afterBody: function(items) {
-                if (!items.length) return '';
-                const idx = items[0].dataIndex;
-                if (state.experiment === 'granularity') {
-                  const rec = DATA_GRANULARITY[idx];
-                  let lines = [`Cold DRAM C1Tpl: ${rec.cold_dram} GFLOPS`, `Warm SLC C4Tpl: ${rec.warm_c4} GFLOPS`];
-                  if (rec.gemv) lines.push(`GEMV/s: ${rec.gemv.toLocaleString()} ± ${rec.gemv_sd}`);
-                  if (rec.energy) lines.push(`Energy: ${rec.energy} ± ${rec.energy_sd} J`);
-                  return lines.join('\n');
-                }
-                if (state.experiment === 'slc') {
-                  const rec = DATA_SLC[idx];
-                  return `Bandwidth: ${rec.bw} GB/s\nLatency: ${rec.us} µs\nCompute: ${rec.gflops} GFLOPS\nRegime: ${rec.regime}`;
-                }
-                if (state.experiment === 'pareto') {
-                  const rec = DATA_PARETO[idx];
-                  return `Throughput: ${rec.gemv.toLocaleString()} ± ${rec.gemv_sd} ops/s\nEnergy: ${rec.energy} ± ${rec.energy_sd} J/1k\nActive Power: ${rec.power} ± ${rec.power_sd} W\nGPU Temp: ${rec.temp} °C`;
-                }
-                return '';
-              }
-            }
-          }
-        },
-        onHover: (evt, elements) => {
-          if (elements && elements.length > 0) {
-            state.hoverIndex = elements[0].index;
-            updateKPIs();
-          }
-        }
-      }, cfg.options)
+    [0, 5, 10, 15, 20, 25, 30].forEach(v => {
+      const yy = sy(v);
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x1, yy); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(v + " TF", x0 - 8, yy + 4);
+    });
+    M_VALS.forEach((m, i) => {
+      const xx = sx(i);
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(xx, y0); ctx.lineTo(xx, y1); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("M=" + m, xx, y1 + 20);
     });
 
-    renderLegend(cfg.data.datasets);
-    updateKPIs();
-  }
-
-  function initChart() {
-    const t = getLumiTokens();
-    Chart.defaults.font.family = t.fontFamily;
-    Chart.defaults.color = t.deEmphasisColor;
-    updateChart();
-  }
-
-  document.querySelectorAll('.main-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.main-tab-btn').forEach(b => b.classList.remove('is-active'));
-      btn.classList.add('is-active');
-      state.experiment = btn.dataset.experiment;
-
-      if (state.experiment === 'granularity') state.subview = 'all';
-      else if (state.experiment === 'slc') state.subview = 'bw';
-      else if (state.experiment === 'pareto') state.subview = 'scatter';
-      state.hoverIndex = 8;
-
-      renderSubviews();
-      updateChart();
+    const keys = ["M4.1 MXFP4", "M4.1 FP16", "MLX MXFP4", "MLX Aff-INT4-G128", "ggml MXFP4 (ON)", "ggml MXFP4 (OFF)", "SIMD INT4-G128"];
+    keys.forEach((k, idx) => {
+      const st = SERIES_STYLE[k], arr = src[k];
+      ctx.save(); ctx.strokeStyle = st.c; ctx.lineWidth = st.w; ctx.setLineDash(st.d);
+      ctx.beginPath();
+      let started = false;
+      arr.forEach((v, i) => {
+        if (v === null) return;
+        if (!started) { ctx.moveTo(sx(i), sy(v)); started = true; } else ctx.lineTo(sx(i), sy(v));
+      });
+      ctx.stroke(); ctx.restore();
+      arr.forEach((v, i) => {
+        if (v === null) return;
+        ctx.fillStyle = st.c; ctx.beginPath(); ctx.arc(sx(i), sy(v), 4, 0, Math.PI * 2); ctx.fill();
+        hits.push({ x: sx(i), y: sy(v), html: `<strong>${k}</strong><br>Shape: ${roofMode}&times;${roofMode}, M=${M_VALS[i]}<br><b>${v.toFixed(2)} TFLOPS</b>` });
+      });
+      // Compact inline legend
+      const lx = x0 + (idx % 4) * 260, ly = idx < 4 ? 16 : 34;
+      ctx.fillStyle = st.c; ctx.fillRect(lx, ly - 9, 14, 4);
+      ctx.fillStyle = "#0f172a"; ctx.font = "600 11.5px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(k, lx + 20, ly - 4);
     });
+  }
+  ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1.2; ctx.strokeRect(x0, y0, pw, ph);
+  hitTargets.set("cRoof", hits);
+}
+
+function drawStream() {
+  const cv = document.getElementById("cStream"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const x0 = 68, y0 = 38, x1 = W - 26, y1 = H - 46, pw = x1 - x0, ph = y1 - y0;
+  const lmin = Math.log2(0.25), lmax = Math.log2(128), ymax = 1200;
+  const sx = mb => x0 + ((Math.log2(mb) - lmin) / (lmax - lmin)) * pw;
+  const sy = bw => y1 - (bw / ymax) * ph;
+  const hits = [];
+
+  // Shaded zones
+  ctx.fillStyle = "rgba(0,114,178,0.06)"; ctx.fillRect(sx(0.25), y0, sx(4.8) - sx(0.25), ph);
+  ctx.fillStyle = "rgba(0,158,115,0.06)"; ctx.fillRect(sx(5.4), y0, sx(20.5) - sx(5.4), ph);
+  ctx.fillStyle = "rgba(217,119,6,0.08)"; ctx.fillRect(sx(20.5), y0, sx(34) - sx(20.5), ph);
+
+  [0, 300, 600, 900, 1200].forEach(v => {
+    ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, sy(v)); ctx.lineTo(x1, sy(v)); ctx.stroke();
+    ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right";
+    ctx.fillText(v + " GB/s", x0 - 8, sy(v) + 4);
+  });
+  [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128].forEach(mb => {
+    ctx.strokeStyle = "#e2e8f0"; ctx.beginPath(); ctx.moveTo(sx(mb), y0); ctx.lineTo(sx(mb), y1); ctx.stroke();
+    ctx.fillStyle = "#475569"; ctx.textAlign = "center"; ctx.fillText(mb + " MB", sx(mb), y1 + 20);
   });
 
-  const themeBtn = document.getElementById('theme-toggle-btn');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', () => {
-      const cur = document.documentElement.getAttribute('data-theme') || 'light';
-      const next = cur === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      themeBtn.textContent = next === 'dark' ? '☀️ Light' : '🌙 Dark';
-      if (document.body) document.body.classList.toggle('dark-mode', next === 'dark');
-      updateChart();
+  // 307.2 GB/s line
+  ctx.setLineDash([6,4]); ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(x0, sy(307.2)); ctx.lineTo(x1, sy(307.2)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  [["copy", "#009E73", "STREAM Copy"], ["read", "#0072B2", "STREAM Read"]].forEach(([k, col, lbl], idx) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.8; ctx.beginPath();
+    STREAM_DATA.forEach((d, i) => i === 0 ? ctx.moveTo(sx(d.mb), sy(d[k])) : ctx.lineTo(sx(d.mb), sy(d[k])));
+    ctx.stroke();
+    STREAM_DATA.forEach(d => {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(d.mb), sy(d[k]), 3.8, 0, Math.PI * 2); ctx.fill();
+      hits.push({ x: sx(d.mb), y: sy(d[k]), html: `<strong>${lbl}</strong> (${d.mb} MB)<br><b>${d[k].toFixed(1)} GB/s</b>` });
+    });
+    ctx.fillStyle = col; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(lbl, x0 + idx * 140, 20);
+  });
+  ctx.fillStyle = "#dc2626"; ctx.font = "bold 12px sans-serif";
+  ctx.fillText("307.2 GB/s LPDDR5X Ceiling", x0 + 300, 20);
+  ctx.strokeStyle = "#cbd5e1"; ctx.strokeRect(x0, y0, pw, ph);
+  hitTargets.set("cStream", hits);
+}
+
+function drawPwr() {
+  const cv = document.getElementById("cPwr"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const x0 = 195, y0 = 24, x1 = W - 115, y1 = H - 34, pw = x1 - x0, ph = y1 - y0;
+  const rowH = ph / PWR_DATA.length;
+  const hits = [];
+
+  if (pwrMode === "watts") {
+    const pmax = 60;
+    [0, 15, 30, 45, 60].forEach(w => {
+      const xx = x0 + (w / pmax) * pw;
+      ctx.strokeStyle = "#e2e8f0"; ctx.beginPath(); ctx.moveTo(xx, y0); ctx.lineTo(xx, y1); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "center"; ctx.fillText(w + " W", xx, y1 + 18);
+    });
+    PWR_DATA.forEach((d, i) => {
+      const cy = y0 + (i + 0.5) * rowH, bh = rowH * 0.62, bw = (d.w / pmax) * pw;
+      ctx.fillStyle = "#0f172a"; ctx.font = "600 11.5px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(d.name, x0 - 10, cy + 4);
+      ctx.fillStyle = d.c; ctx.fillRect(x0, cy - bh/2, bw, bh);
+      ctx.fillStyle = "#0f172a"; ctx.font = "600 11px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`${d.w.toFixed(1)} W (${d.mhz} MHz)`, x0 + bw + 8, cy + 4);
+      hits.push({ rect: true, x0, x1: x0 + bw + 90, y0: cy - rowH/2, y1: cy + rowH/2,
+        html: `<strong>${d.name}</strong><br>Active GPU: <b>${d.w.toFixed(2)} &plusmn; ${d.sd.toFixed(2)} W</b><br>Clock: ${d.mhz} MHz` });
+    });
+  } else {
+    const lmin = Math.log10(0.05), lmax = Math.log10(6.0);
+    [0.1, 0.25, 0.5, 1.0, 2.5, 5.0].forEach(j => {
+      const xx = x0 + ((Math.log10(j) - lmin) / (lmax - lmin)) * pw;
+      ctx.strokeStyle = "#e2e8f0"; ctx.beginPath(); ctx.moveTo(xx, y0); ctx.lineTo(xx, y1); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "center"; ctx.fillText(j + " J", xx, y1 + 18);
+    });
+    PWR_DATA.forEach((d, i) => {
+      const cy = y0 + (i + 0.5) * rowH, bh = rowH * 0.62;
+      const bw = Math.max(6, ((Math.log10(d.jtok) - lmin) / (lmax - lmin)) * pw);
+      ctx.fillStyle = "#0f172a"; ctx.font = "600 11.5px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(d.name, x0 - 10, cy + 4);
+      ctx.fillStyle = d.c; ctx.fillRect(x0, cy - bh/2, bw, bh);
+      ctx.fillStyle = "#0f172a"; ctx.font = "600 11px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`${d.jtok.toFixed(3)} J / 1k tok`, x0 + bw + 8, cy + 4);
+      hits.push({ rect: true, x0, x1: x0 + bw + 90, y0: cy - rowH/2, y1: cy + rowH/2,
+        html: `<strong>${d.name}</strong><br>Active GPU Energy: <b>${d.jtok.toFixed(3)} J / 1k tok</b>` });
     });
   }
+  ctx.strokeStyle = "#cbd5e1"; ctx.strokeRect(x0, y0, pw, ph);
+  hitTargets.set("cPwr", hits);
+}
 
-  renderSubviews();
-  if (typeof Chart !== 'undefined') {
-    initChart();
-  } else {
-    let timer = setInterval(() => {
-      if (typeof Chart !== 'undefined') {
-        clearInterval(timer);
-        initChart();
-      }
-    }, 40);
+function drawSimd() {
+  const cv = document.getElementById("cSimd"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const src = simdMode === "slc" ? SIMD_SLC : SIMD_DRAM;
+  const ymin = simdMode === "slc" ? 750 : 700, ymax = simdMode === "slc" ? 1600 : 1060;
+  const x0 = 68, y0 = 36, x1 = W - 26, y1 = H - 44, pw = x1 - x0, ph = y1 - y0;
+  const sx = i => x0 + 30 + (i / (SIMD_G.length - 1)) * (pw - 60);
+  const sy = v => y1 - ((v - ymin) / (ymax - ymin)) * ph;
+  const hits = [];
+
+  for (let v = ymin + 50; v <= ymax; v += 150) {
+    ctx.strokeStyle = "#e2e8f0"; ctx.beginPath(); ctx.moveTo(x0, sy(v)); ctx.lineTo(x1, sy(v)); ctx.stroke();
+    ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillText(v + " GF", x0 - 8, sy(v) + 4);
   }
+  SIMD_G.forEach((g, i) => {
+    ctx.strokeStyle = "#e2e8f0"; ctx.beginPath(); ctx.moveTo(sx(i), y0); ctx.lineTo(sx(i), y1); ctx.stroke();
+    ctx.fillStyle = "#475569"; ctx.textAlign = "center"; ctx.fillText("G=" + g, sx(i), y1 + 20);
+  });
+  const cols = { "Legacy Strided": "#dc2626", "C1Dyn (Runtime G)": "#d97706", "C1Tpl (<G>)": "#0072B2", "C4Tpl (<G>, 4-Row)": "#009E73" };
+  Object.keys(src).forEach((k, idx) => {
+    ctx.strokeStyle = cols[k]; ctx.lineWidth = 2.6; ctx.beginPath();
+    src[k].forEach((v, i) => i === 0 ? ctx.moveTo(sx(i), sy(v)) : ctx.lineTo(sx(i), sy(v)));
+    ctx.stroke();
+    src[k].forEach((v, i) => {
+      ctx.fillStyle = cols[k]; ctx.beginPath(); ctx.arc(sx(i), sy(v), 4, 0, Math.PI * 2); ctx.fill();
+      hits.push({ x: sx(i), y: sy(v), html: `<strong>${k}</strong> (G=${SIMD_G[i]})<br><b>${v.toFixed(1)} GFLOPS</b>` });
+    });
+    ctx.fillStyle = cols[k]; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(k, x0 + idx * 205, 20);
+  });
+  ctx.strokeStyle = "#cbd5e1"; ctx.strokeRect(x0, y0, pw, ph);
+  hitTargets.set("cSimd", hits);
+}
+
+function buildTable() {
+  const tb = document.getElementById("tblBody");
+  M_VALS.forEach((m, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>M = ${m}</td>
+      <td>${LAT_4608["M4.1 MXFP4"][i].toFixed(2)} us (${ROOF_4608["M4.1 MXFP4"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["M4.1 INT4+UE8M0"][i].toFixed(2)} us (${ROOF_4608["M4.1 INT4+UE8M0"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["MLX MXFP4"][i].toFixed(2)} us (${ROOF_4608["MLX MXFP4"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["MLX Aff-INT4-G128"][i].toFixed(2)} us (${ROOF_4608["MLX Aff-INT4-G128"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["ggml MXFP4 (ON)"][i].toFixed(2)} us (${ROOF_4608["ggml MXFP4 (ON)"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["ggml Q4_0 (ON)"][i].toFixed(2)} us (${ROOF_4608["ggml Q4_0 (ON)"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["ggml MXFP4 (OFF)"][i].toFixed(2)} us (${ROOF_4608["ggml MXFP4 (OFF)"][i].toFixed(2)} TF)</td>
+      <td>${LAT_4608["M4.1 FP16"][i].toFixed(2)} us (${ROOF_4608["M4.1 FP16"][i].toFixed(2)} TF)</td>
+    `;
+    tb.appendChild(tr);
+  });
+}
+
+function activateBtn(btn) {
+  [...btn.parentNode.children].forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+}
+function setRoofMode(m, btn) { roofMode = m; activateBtn(btn); drawRoof(); }
+function setPwrMode(m, btn) { pwrMode = m; activateBtn(btn); drawPwr(); }
+function setSimdMode(m, btn) { simdMode = m; activateBtn(btn); drawSimd(); }
+
+drawRoof(); drawStream(); drawPwr(); drawSimd(); buildTable();
+wireHover("cRoof"); wireHover("cStream"); wireHover("cPwr"); wireHover("cSimd");
 </script>
 </body>
 </html>

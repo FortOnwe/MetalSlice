@@ -87,3 +87,39 @@ To isolate true hardware physics from software implementation artifacts, we re-e
 - Upgraded `docs/index.html` and `results/interactive_dashboard.html`:
   - Upgraded Pareto view to a true 2D scatter plot (Throughput vs. Net Energy) with dynamic tooltips and active package power subviews.
   - Embedded exact $N=5$ JSON telemetry and verified HTML structure with strict Python parser. Deployed for GitHub Pages (`https://fortonwe.github.io/MetalSlice/`).
+
+
+---
+
+## Phase 7: v2.0 Empirical Pivot — Calibrated STREAM, Metal 4.1 Multi-Plane `MTLTensor`, Three-Stack `M=1..256` Sweep & Conservation-Gated `macmon` Audit (`E-MASTER`)
+
+- **Pre-Registration & Audit (`HYPOTHESIS.md`):**
+  - Froze pre-registered hypotheses (`H-NULL`, `H-DVFS`, `H-M41`, `H-SOTA-GAP`) and mandatory conservation/stability gates (`idle_drift < 1.0 W`, `all_power <= sys_power`, `|delta(all+ram) - delta(sys)| <= 15%`) prior to running v2.0 probes.
+  - Formally logged retractions for: (a) Non-PoT `G=72/96` Cold-DRAM peak claim (superseded by flat `G in [64, 256]` plateau + PoT `C1Tpl` Warm-SLC advantage) and (b) v1 `FP16` vs `INT4` `all_power` parity claim (`macmon 0.10.0` excludes `ram_power`).
+  - Removed all hardcoded `/Users/...` workspace paths across `src/`, `Makefile`, and docs.
+
+- **Step 2A — Coalesced Metal `STREAM` Memory Hierarchy Calibration (`src/stream_slc_probe.mm` -> `results/stream_slc_curve.csv`):**
+  - Fixed an initial grid-strided TLB/row-buffer thrashing confounder by implementing chunk-per-TG contiguous `float4` traversal across `0.25–128 MB`:
+    - **L2 Hit (`4 MB`):** `956.3 GB/s` Read (`4.39 us`), `1,063.1 GB/s` Copy (`3.95 us`).
+    - **SLC Plateau (`8–20 MB`):** `489.3–516.1 GB/s` Read (`516.1 GB/s` at `20 MB`), `482.9–505.7 GB/s` Copy.
+    - **Eviction Cliff (`20 -> 32 MB`):** `516.1 (20 MB) -> 492.2 (22 MB) -> 430.1 (24 MB) -> 345.8 (28 MB) -> 316.7 GB/s (32 MB)`.
+    - **Cold LPDDR5X (`96–128 MB`):** `281.9 GB/s` (`96 MB`) / `267.9 GB/s` Read (`128 MB`), `269.0 GB/s` Copy (`128 MB`).
+
+- **Step 2B & 2C — Affine `M`-Sweep (`bin/bench_runner`) & Native Metal 4.1 Multi-Plane `MTLTensor` (`src/metal4_tensor_probe.mm`):**
+  - Fixed `bench_runner.mm` sustained burst async overlap (`3`-deep `dispatch_semaphore_t` command buffers + GPU timestamps), confirming `223.06` sustained vs `223.39 GB/s` GPU timestamp (`0.14%` host gap).
+  - Built native Metal 4.1 (`MTLLanguageVersion4_1`, `MTL4CommandQueue`, `MTLTensorAuxiliaryPlaneDescriptor`, `mpp::tensor_ops::matmul2d`) for `FP16`, `MXFP4` (`MetalFloat4E2M1 + UE8M0`), and `INT4+UE8M0` (`Int4 + UE8M0`). All 3 passed `--mode verify` with **`MaxErr = 0.0, RMSE = 0.0`** and `tgMemB = 0` (`results/metal4_sdk_audit.log`).
+
+- **Step 2D — Four-Stack Cold-DRAM Comparison (`results/sota_mlx_msweep.csv`, `results/sota_ggml_msweep.csv`):**
+  - Benchmarked `MLX 0.32.5` (`fp16`, `affine_G64/G128`, `mxfp4_G32`, `nvfp4_G16`) and `ggml-metal 1.2.0` (`f16`, `q4_0`, `q4_K`, `mxfp4` both with default `tensor_on` and `GGML_METAL_TENSOR_DISABLE=1`) across `M in [1, 256]` on `4608x4608` and `8192x8192`:
+    - **At `M=1..2`:** `ggml mxfp4` (`42.71 us / 265.0 GB/s` on `4608`) and `MLX mxfp4` (`46.93 us` on `4608`, `128.22 us / 278.3 GB/s` on `8192`) lead direct `M4.1 MultiPlane` (`50.42–50.82 us`).
+    - **At `M=8..64`:** Direct `M4.1 MultiPlane` beats BOTH `MLX` (+14% to +40%: `12.0` vs `10.5 TF` at `M=16`; `21.4–21.9` vs `15.7 TF` at `M=64`) and `ggml tensor_on` (2.20x at `M=16`, 2.26x–2.37x at `M=32`, +66% at `M=64`).
+    - **At `M=128..256`:** `MLX` reaches `28.5–29.6 TF` (`4608`) and `30.0–31.6 TF` (`8192`); `M4.1 FP16` leads FP16 at `29.59 TF` (`4608`); `ggml` with `GGML_METAL_TENSOR_DISABLE=1` drops `3.02x–3.39x` (`23.0–24.8 TF` down to `7.0–7.6 TF`).
+
+- **Step 2E & Step 3 — Hardware Witness & Conservation-Gated `macmon` Audit (`results/hardware_witness_audit.md`, `results/power_audit_stats.json`):**
+  - Confirmed `Apple10 = YES`, `Metal4 = YES`, `staticTGMem = 0` across all 23 compiled pipelines, and extracted all 13 PMGR `voltage-states14` GPU OPPs (`338–1620 MHz`, `610–1050 mV`, `14.20x` $V^2 f$).
+  - Executed `N=3` randomized 28-config `macmon 0.10.0` audit (`power_audit.py`):
+    - **Gate Audit Findings:** Confirmed `all_power == cpu_power + gpu_power + ane_power` (`max_abs_diff = 1e-6 W`), observed `act_ram_w = 0.0 W` across all active configs on M5 Pro, and observed host idle background drift exceeding `1.0 W` starting mid-Trial-1 (`idle_all_sigma = 6.87 W`, `idle_sys_sigma = 11.26 W`). Per `HYPOTHESIS.md` §3 Gate 3, fine-grained DRAM-inclusive `PSTR` `J/op` subtraction was withheld.
+    - **Tightly Repeatable Active GPU Findings:** `act_gpu_w` (gross active GPU die power) exhibited `< 0.7 W` SD across active 4-bit/M4.1 workloads (`4.50 W` @ `1,186 MHz` `MLX FP16 M=1` -> `20.54 W` @ `1,617 MHz` `MLX MXFP4 M=1` -> `44.14 W` @ `1,619 MHz` `M4.1 MXFP4 M=1` -> `55.08 W` @ `1,619 MHz` `M4.1 MXFP4 M=64`, amortizing `2.761 -> 0.123 J / 1k tok`, `22.5x`).
+
+- **Step 4 — Visual Verification, Monograph Rewrite & Clean-Clone Check:**
+  - Generated and headless-Chrome visually confirmed 4 pure-CSV SVGs (`m5_memory_hierarchy_stream.svg`, `cross_stack_m_roofline.svg`, `dvfs_active_gpu_power.svg`, `metalslice_4arch_legacy_ablation.svg`), updated `README.md`, `analysis.md`, `DISCOVERY_CLAIM.md`, `CITATION.cff`, `Makefile`, and `docs/index.html`, and verified clean-clone `make all && make verify` in `/tmp`.

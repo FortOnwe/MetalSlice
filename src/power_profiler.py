@@ -5,9 +5,10 @@ import time
 import sys
 import os
 
-MACMON_BIN = "/opt/homebrew/bin/macmon"
-BENCH_BIN = "/Users/fo/Documents/Antigravity Test/metal_unified_memory_quant_study/bin/bench_runner"
-RESULTS_DIR = "/Users/fo/Documents/Antigravity Test/metal_unified_memory_quant_study/results"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MACMON_BIN = os.environ.get("MACMON_BIN", "/opt/homebrew/bin/macmon")
+BENCH_BIN = os.path.join(ROOT, "bin", "bench_runner")
+RESULTS_DIR = os.path.join(ROOT, "results")
 
 def measure_idle(seconds=5.0):
     print(f"[*] Measuring baseline idle power for {seconds} seconds...")

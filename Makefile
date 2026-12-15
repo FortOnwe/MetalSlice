@@ -1,7 +1,7 @@
 CXX = clang++
 CXXFLAGS = -O3 -std=c++17 -framework Foundation -framework Metal
 
-all: bin/bench_runner bin/ablation_runner
+all: bin/bench_runner bin/ablation_runner bin/stream_slc_probe bin/metal4_tensor_probe bin/hardware_witness_probe
 
 bin/bench_runner: src/bench_runner.mm src/kernels.metal
 	@mkdir -p bin
@@ -11,8 +11,38 @@ bin/ablation_runner: src/ablation_runner.mm src/kernels.metal
 	@mkdir -p bin
 	$(CXX) $(CXXFLAGS) src/ablation_runner.mm -o bin/ablation_runner
 
-verify: bin/bench_runner
+bin/stream_slc_probe: src/stream_slc_probe.mm src/stream_kernels.metal
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) src/stream_slc_probe.mm -o bin/stream_slc_probe
+
+bin/metal4_tensor_probe: src/metal4_tensor_probe.mm src/metal4_kernels.metal
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) src/metal4_tensor_probe.mm -o bin/metal4_tensor_probe
+
+bin/hardware_witness_probe: src/hardware_witness_probe.mm src/kernels.metal src/metal4_kernels.metal
+	@mkdir -p bin
+	$(CXX) $(CXXFLAGS) src/hardware_witness_probe.mm -o bin/hardware_witness_probe
+
+verify: bin/bench_runner bin/metal4_tensor_probe
 	./bin/bench_runner --mode verify --k 4608 --n 4608 --group-size 64
+	./bin/metal4_tensor_probe --mode verify
+
+probe: bin/hardware_witness_probe bin/stream_slc_probe bin/metal4_tensor_probe bin/bench_runner
+	@mkdir -p results
+	./bin/hardware_witness_probe
+	./bin/stream_slc_probe --mode sweep
+	./bin/metal4_tensor_probe --mode sweep
+	./bin/bench_runner --mode msweep
+
+ggml: src/ggml_metal_bench.cpp
+	@mkdir -p bin
+	$(CXX) -O3 -std=c++17 -I/opt/homebrew/include -L/opt/homebrew/lib -lggml -lggml-base -Wl,-rpath,/opt/homebrew/lib src/ggml_metal_bench.cpp -o bin/ggml_metal_bench
+
+plots: src/generate_plots.py
+	python3 src/generate_plots.py
+
+power-audit: all
+	.venv/bin/python src/power_audit.py
 
 sweep: bin/bench_runner
 	@mkdir -p results
@@ -36,4 +66,4 @@ power: bin/bench_runner
 	python3 src/generate_plots.py
 
 clean:
-	rm -rf bin/bench_runner bin/ablation_runner
+	rm -rf bin/bench_runner bin/ablation_runner bin/stream_slc_probe bin/metal4_tensor_probe bin/hardware_witness_probe bin/ggml_metal_bench

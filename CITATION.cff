@@ -3,17 +3,21 @@ message: "If you use MetalSlice or its empirical findings in your research, plea
 authors:
   - family-names: "Onwe"
     given-names: "Fortune N."
-title: "MetalSlice: Eliminating SIMD Starvation and Hiding Non-Power-of-Two Integer Division Penalties on Apple Silicon Unified Memory"
-version: 1.0.0
-date-released: 2026-10-22
+title: "MetalSlice: Empirical Systems Characterization of Apple M5 Pro Memory Hierarchy, Metal 4.1 Multi-Plane MTLTensor (NAX), and Conservation-Gated GPU Telemetry"
+version: 2.0.0
+date-released: 2026-12-15
 url: "https://github.com/FortOnwe/MetalSlice"
 repository-code: "https://github.com/FortOnwe/MetalSlice"
 license: MIT
 keywords:
   - Apple Silicon
-  - Metal Shading Language
-  - Quantization
-  - GEMV
-  - System-Level Cache
+  - Apple M5 Pro
+  - Metal 4.1
+  - MTLTensor
+  - MXFP4
+  - Neural Accelerators
   - Unified Memory
+  - System-Level Cache
   - DVFS
+  - MLX
+  - ggml-metal

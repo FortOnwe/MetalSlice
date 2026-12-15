@@ -372,3 +372,167 @@ kernel void gemv_int4_group_strided(
         Y[row] = static_cast<half>(total);
     }
 }
+
+// ============================================================================
+// 8. Batched FP16 GEMM (M-tile up to 8 rows of X per TG along gid.y, 8 N-rows per TG)
+// ============================================================================
+kernel void gemm_fp16_m(
+    device const half*   W       [[buffer(0)]], // [N, K]
+    device const half*   X       [[buffer(1)]], // [M, K]
+    device half*         Y       [[buffer(2)]], // [M, N]
+    constant uint&       M       [[buffer(3)]],
+    constant uint&       N       [[buffer(4)]],
+    constant uint&       K       [[buffer(5)]],
+    uint2                gid     [[threadgroup_position_in_grid]],
+    uint                 simd_id [[simdgroup_index_in_threadgroup]],
+    uint                 lane_id [[thread_index_in_simdgroup]])
+{
+    uint base_row = gid.x * 8 + simd_id * 4;
+    uint m0 = gid.y * 8;
+    if (base_row >= N || m0 >= M) return;
+
+    uint m_count = min(8u, M - m0);
+    uint vec4_K = K >> 2;
+
+    device const half4* W0 = reinterpret_cast<device const half4*>(W + (base_row + 0) * K);
+    device const half4* W1 = reinterpret_cast<device const half4*>(W + (base_row + 1) * K);
+    device const half4* W2 = reinterpret_cast<device const half4*>(W + (base_row + 2) * K);
+    device const half4* W3 = reinterpret_cast<device const half4*>(W + (base_row + 3) * K);
+
+    float4 acc[8];
+    for (uint m = 0; m < 8; ++m) acc[m] = float4(0.0f);
+
+    for (uint idx = lane_id * 2; idx < vec4_K; idx += SIMD_SIZE * 2) {
+        half4 w0a = W0[idx], w0b = W0[idx + 1];
+        half4 w1a = W1[idx], w1b = W1[idx + 1];
+        half4 w2a = W2[idx], w2b = W2[idx + 1];
+        half4 w3a = W3[idx], w3b = W3[idx + 1];
+
+        for (uint m = 0; m < m_count; ++m) {
+            device const half4* xm = reinterpret_cast<device const half4*>(X + (m0 + m) * K);
+            half4 xa = xm[idx], xb = xm[idx + 1];
+            acc[m].x += float(dot(w0a, xa)) + float(dot(w0b, xb));
+            acc[m].y += float(dot(w1a, xa)) + float(dot(w1b, xb));
+            acc[m].z += float(dot(w2a, xa)) + float(dot(w2b, xb));
+            acc[m].w += float(dot(w3a, xa)) + float(dot(w3b, xb));
+        }
+    }
+
+    for (uint m = 0; m < m_count; ++m) {
+        float4 r = simd_sum(acc[m]);
+        if (lane_id == 0) {
+            uint row_y = (m0 + m) * N + base_row;
+            if (base_row + 3 < N) {
+                *reinterpret_cast<device half4*>(Y + row_y) = half4(r);
+            } else {
+                for (uint j = 0; j < 4 && base_row + j < N; ++j) Y[row_y + j] = static_cast<half>(r[j]);
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 9. Affine INT4 Coalesced 4-Row-Tiled Kernel (MLX-Compatible w = q * scale + bias)
+// Supports M = 1 (GEMV) and small-batch M = 1..256 (GEMM along gid.y tiles of 8).
+// Uses algebraic factorization: sum((q*s + b)*x) = s*sum(q*x) + b*sum(x).
+// ============================================================================
+template <uint G>
+inline void gemm_int4_affine_impl(
+    device const uchar*  W_packed,
+    device const half*   Scales,
+    device const half*   Biases,
+    device const half*   X,
+    device half*         Y,
+    uint                 M,
+    uint                 N,
+    uint                 K,
+    uint2                gid,
+    uint                 simd_id,
+    uint                 lane_id)
+{
+    uint base_row = gid.x * 8 + simd_id * 4;
+    uint m0 = gid.y * 8;
+    if (base_row >= N || m0 >= M) return;
+
+    uint m_count = min(8u, M - m0);
+    uint half_K = K >> 1;
+    uint num_groups = K / G;
+
+    device const uchar* W_r0 = W_packed + (base_row + 0) * half_K;
+    device const uchar* W_r1 = W_packed + (base_row + 1) * half_K;
+    device const uchar* W_r2 = W_packed + (base_row + 2) * half_K;
+    device const uchar* W_r3 = W_packed + (base_row + 3) * half_K;
+
+    device const half* S_r0 = Scales + (base_row + 0) * num_groups;
+    device const half* S_r1 = Scales + (base_row + 1) * num_groups;
+    device const half* S_r2 = Scales + (base_row + 2) * num_groups;
+    device const half* S_r3 = Scales + (base_row + 3) * num_groups;
+
+    device const half* B_r0 = Biases + (base_row + 0) * num_groups;
+    device const half* B_r1 = Biases + (base_row + 1) * num_groups;
+    device const half* B_r2 = Biases + (base_row + 2) * num_groups;
+    device const half* B_r3 = Biases + (base_row + 3) * num_groups;
+
+    float4 acc[8];
+    for (uint m = 0; m < 8; ++m) acc[m] = float4(0.0f);
+
+    for (uint elem_idx = lane_id * 8; elem_idx < K; elem_idx += SIMD_SIZE * 8) {
+        uint g = elem_idx / G;
+        uint byte_idx = elem_idx >> 1;
+
+        uchar4 p0 = *reinterpret_cast<device const uchar4*>(W_r0 + byte_idx);
+        uchar4 p1 = *reinterpret_cast<device const uchar4*>(W_r1 + byte_idx);
+        uchar4 p2 = *reinterpret_cast<device const uchar4*>(W_r2 + byte_idx);
+        uchar4 p3 = *reinterpret_cast<device const uchar4*>(W_r3 + byte_idx);
+
+        float4 q0e = float4(uint4(p0 & 0x0Fu)), q0o = float4(uint4((p0 >> 4) & 0x0Fu));
+        float4 q1e = float4(uint4(p1 & 0x0Fu)), q1o = float4(uint4((p1 >> 4) & 0x0Fu));
+        float4 q2e = float4(uint4(p2 & 0x0Fu)), q2o = float4(uint4((p2 >> 4) & 0x0Fu));
+        float4 q3e = float4(uint4(p3 & 0x0Fu)), q3o = float4(uint4((p3 >> 4) & 0x0Fu));
+
+        float4 s = float4(float(S_r0[g]), float(S_r1[g]), float(S_r2[g]), float(S_r3[g]));
+        float4 b = float4(float(B_r0[g]), float(B_r1[g]), float(B_r2[g]), float(B_r3[g]));
+
+        for (uint m = 0; m < m_count; ++m) {
+            device const half4* x_vec = reinterpret_cast<device const half4*>(X + (m0 + m) * K + elem_idx);
+            half4 x0 = x_vec[0];
+            half4 x1 = x_vec[1];
+            float4 x_even = float4(x0.x, x0.z, x1.x, x1.z);
+            float4 x_odd  = float4(x0.y, x0.w, x1.y, x1.w);
+            float4 x_sum4 = x_even + x_odd;
+            float sum_x = (x_sum4.x + x_sum4.y) + (x_sum4.z + x_sum4.w);
+
+            float4 dots = float4(
+                dot(q0e, x_even) + dot(q0o, x_odd),
+                dot(q1e, x_even) + dot(q1o, x_odd),
+                dot(q2e, x_even) + dot(q2o, x_odd),
+                dot(q3e, x_even) + dot(q3o, x_odd)
+            );
+            acc[m] = fma(dots, s, fma(b, float4(sum_x), acc[m]));
+        }
+    }
+
+    for (uint m = 0; m < m_count; ++m) {
+        float4 r = simd_sum(acc[m]);
+        if (lane_id == 0) {
+            uint row_y = (m0 + m) * N + base_row;
+            if (base_row + 3 < N) {
+                *reinterpret_cast<device half4*>(Y + row_y) = half4(r);
+            } else {
+                for (uint j = 0; j < 4 && base_row + j < N; ++j) Y[row_y + j] = static_cast<half>(r[j]);
+            }
+        }
+    }
+}
+
+#define INSTANTIATE_INT4_AFFINE(G) \
+kernel void gemm_int4_affine_m_G##G( \
+    device const uchar* W [[buffer(0)]], device const half* S [[buffer(1)]], \
+    device const half* B [[buffer(2)]], device const half* X [[buffer(3)]], \
+    device half* Y [[buffer(4)]], constant uint& M [[buffer(5)]], \
+    constant uint& N [[buffer(6)]], constant uint& K [[buffer(7)]], \
+    uint2 gid [[threadgroup_position_in_grid]], uint simd_id [[simdgroup_index_in_threadgroup]], uint lane_id [[thread_index_in_simdgroup]]) \
+{ gemm_int4_affine_impl<G>(W, S, B, X, Y, M, N, K, gid, simd_id, lane_id); }
+
+INSTANTIATE_INT4_AFFINE(64)
+INSTANTIATE_INT4_AFFINE(128)

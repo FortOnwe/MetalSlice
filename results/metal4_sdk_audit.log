@@ -1,0 +1,7 @@
+[OK library compiled with MTLLanguageVersion4_1]
+[OK pipeline matmul_m4_fp16_16x64] maxThreads=128 simdWidth=32 tgMemB=0
+[OK pipeline matmul_m4_fp16_64x64] maxThreads=128 simdWidth=32 tgMemB=0
+[OK pipeline matmul_m41_mxfp4_16x64] maxThreads=128 simdWidth=32 tgMemB=0
+[OK pipeline matmul_m41_mxfp4_64x64] maxThreads=128 simdWidth=32 tgMemB=0
+[OK pipeline matmul_m41_int4_ue8m0_16x64] maxThreads=128 simdWidth=32 tgMemB=0
+[OK pipeline matmul_m41_int4_ue8m0_64x64] maxThreads=128 simdWidth=32 tgMemB=0

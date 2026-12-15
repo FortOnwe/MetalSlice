@@ -45,7 +45,12 @@ public:
     }
 
     void loadKernels() {
-        NSString *metalPath = @"/Users/fo/Documents/Antigravity Test/metal_unified_memory_quant_study/src/kernels.metal";
+        NSString *metalPath = @"src/kernels.metal";
+        if (![[NSFileManager defaultManager] fileExistsAtPath:metalPath]) {
+            NSString *execDir = [[[NSProcessInfo processInfo] arguments][0] stringByDeletingLastPathComponent];
+            NSString *relPath = [execDir stringByAppendingPathComponent:@"../src/kernels.metal"];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:relPath]) metalPath = relPath;
+        }
         NSError *error = nil;
         NSString *source = [NSString stringWithContentsOfFile:metalPath encoding:NSUTF8StringEncoding error:&error];
         if (error || !source) throw std::runtime_error("Failed to load kernels.metal");
@@ -420,9 +425,16 @@ int main(int argc, const char * argv[]) {
     @autoreleasepool {
         try {
             AblationSuite suite;
-            std::string results_dir = "/Users/fo/Documents/Antigravity Test/metal_unified_memory_quant_study/results";
+            std::string results_dir = "results";
+            bool warm_repeats = false;
 
-            if (argc > 1 && std::string(argv[1]) == "warm-repeats") {
+            for (int i = 1; i < argc; ++i) {
+                std::string arg = argv[i];
+                if (arg == "warm-repeats") warm_repeats = true;
+                else if (arg == "--results-dir" && i + 1 < argc) results_dir = argv[++i];
+            }
+
+            if (warm_repeats) {
                 suite.runWarmSlcRepeats(results_dir + "/ablation_warm_slc_repeats.csv", 20);
                 return 0;
             }
